@@ -4079,7 +4079,7 @@ function dfCompletionCard(c){
 function renderTab(){
   content.innerHTML='';
   if(GUEST){dfGuestHub();return;}
-  if(!DATA.enrolled&&DATA.completion){content.append(dfCompletionCard(DATA.completion));try{content.append(dfWrappedCard());}catch(_we){console.error('Wrapped card',_we);}return;}
+  if(!DATA.enrolled&&DATA.completion){content.append(dfCompletionCard(DATA.completion));return;}
   if(!DATA.enrolled){
     content.append(div({cls:'card',style:{textAlign:'center',padding:'40px'}},[h('p',{style:{color:'var(--muted)',fontSize:'14px'},html:'You are not enrolled in tutoring yet. Your tutor will add you when your programme begins.'},[])]));
     return;
@@ -4367,6 +4367,8 @@ async function dfWrappedOpen(){
   message('Loading your Wrapped…');
   try{
     var uid=S.user.id;
+    var _wrComp=(DATA&&DATA.completion)||null;
+    if(!_wrComp){try{var _cp=await sb.rpc('my_program_completion');if(_cp&&!_cp.error&&_cp.data)_wrComp=_cp.data;}catch(_e){}}
     var results=(DATA&&DATA.results&&DATA.results.length)?DATA.results:await dfWrFetchAll(function(){return sb.from('tutoring_results').select('id,test_title,score,total,taken_at,time_taken_seconds').eq('student_id',uid).order('taken_at',{ascending:true});});
     var pr=await Promise.all([
       dfWrFetchAll(function(){return sb.from('tutoring_class_attendance').select('class_date,duration_hours,status').eq('student_id',uid).order('class_date',{ascending:true});}),
@@ -4383,7 +4385,7 @@ async function dfWrappedOpen(){
     pr[5].forEach(function(r){if(r.created_at)actDates.push(dfWrKey(r.created_at));});
     pr[6].forEach(function(r){if(r.created_at)actDates.push(dfWrKey(r.created_at));});
     var rd=S.profile&&S.profile.rest_days;
-    slides=dfWrappedBuild({name:S.profile&&S.profile.full_name,createdAt:S.profile&&S.profile.created_at,totalMinutes:S.profile&&S.profile.total_study_minutes,points:S.profile&&S.profile.total_points,results:results,attendance:pr[0],errors:pr[1],sessions:pr[2],activityDates:actDates,restDays:Array.isArray(rd)?rd:[],completedAt:(DATA&&DATA.completion&&DATA.completion.completed_at)||null,year:DF_WRAPPED_YEAR});
+    slides=dfWrappedBuild({name:S.profile&&S.profile.full_name,createdAt:S.profile&&S.profile.created_at,totalMinutes:S.profile&&S.profile.total_study_minutes,points:S.profile&&S.profile.total_points,results:results,attendance:pr[0],errors:pr[1],sessions:pr[2],activityDates:actDates,restDays:Array.isArray(rd)?rd:[],completedAt:(_wrComp&&_wrComp.completed_at)||null,year:DF_WRAPPED_YEAR});
   }catch(e){console.error('Wrapped failed',e);message('We couldn’t load your Wrapped right now. Please try again in a moment.');return;}
   if(slides.length<4){message('Your Wrapped fills up as you take classes and tests. Check back soon.');return;}
   paint();
@@ -4426,7 +4428,6 @@ function renderDashboard(){
         h('p',{cls:'muted',style:{fontSize:'13px',margin:'0'}},[_xm?'Merry Christmas! Let\u2019s keep the momentum going.':'Let\u2019s keep the momentum going.'])
       ]);
     content.append(_xm?dfXmasWrap(greetBox):greetBox);
-    if((attendedCount+DATA.results.length)>0){try{content.append(dfWrappedCard());}catch(_we){console.error('Wrapped card',_we);}}
 
     // (Join link now lives inside the "Next Class" hero card below — no separate join card needed.)
     // Streak-risk banner is now rendered globally (see mountGlobalStreakBanner) so it shows on
@@ -8838,6 +8839,7 @@ greetingRow.append(
   h('p',{cls:'df-welcome-foot',html:'Plan: '+(p.plan||'Active')+' &nbsp;·&nbsp; Expires: '+(p.access_expires_at?new Date(p.access_expires_at).toLocaleDateString():'Active')})
 );
 container.append(dfXmasActive()?dfXmasWrap(greetingRow):greetingRow);
+try{container.append(dfWrappedCard());}catch(_we){console.error('Wrapped card',_we);}
 if(isInTrial()){
   var daysLeft=Math.ceil((new Date(p.access_expires_at)-new Date())/(1000*60*60*24));
   var trialBanner=div({style:{background:'rgba(184,146,46,0.12)',borderLeft:'4px solid #B8922E',padding:'12px 20px',marginBottom:'24px',display:'flex',justifyContent:'space-between',alignItems:'center',gap:'16px',borderRadius:'2px'}},[
