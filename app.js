@@ -233,7 +233,84 @@ async function dfWrFetchAll(make){
   }
   return out;
 }
-function dfWrappedCard(){
+// ===== TUTOR WRAPPED =====
+function dfTwNum(n){return Number(n||0).toLocaleString('en-US');}
+function dfTwDate(k){var p=String(k).slice(0,10).split('-');return DF_WR_MONTHS[+p[1]-1]+' '+(+p[2]);}
+function dfTwFirst(n){return String(n||'there').trim().split(/\s+/)[0];}
+function dfTwStreak(days){
+  var best=0,cur=0,bs=null,be=null,st=null,prev=null;
+  days.forEach(function(k){
+    var t=Date.UTC(+k.slice(0,4),+k.slice(5,7)-1,+k.slice(8,10));
+    if(prev!==null&&t-prev===86400000){cur++;}else{cur=1;st=k;}
+    if(cur>best){best=cur;bs=st;be=k;}
+    prev=t;
+  });
+  return {len:best,from:bs,to:be};
+}
+function dfTutorWrappedBuild(d){
+  if(!d)return [];
+  var first=dfTwFirst(d.name),yr=d.year||DF_WRAPPED_YEAR,out=[];
+  var days=(d.days||[]).map(function(x){return String(x).slice(0,10);});
+  var hrs=Number(d.hours||0),hrsTxt=(Math.round(hrs*10)/10)%1===0?String(Math.round(hrs)):(Math.round(hrs*10)/10).toFixed(1);
+  out.push({id:'cover',bg:'#1ED760',fg:'#121212',center:true,eyebrow:'Tutor edition \u00B7 '+first+', this one is yours',big:'Your '+yr+' Wrapped',sub:'Your year teaching with Deo Fortis, in your own numbers.'});
+  if(d.joined){out.push({id:'joined',bg:'#5A2DD8',fg:'#FFFFFF',center:true,eyebrow:'Where it began',big:dfTwDate(d.joined),title:'You joined Deo Fortis',sub:d.first_class?'Your first class came on '+dfTwDate(d.first_class)+'.':''});}
+  if(d.classes>0){out.push({id:'classes',bg:'#FF6FB5',fg:'#121212',eyebrow:'Your classes',title:'You showed up for them',stats:[{num:dfTwNum(d.classes),label:'Classes taught, '+hrsTxt+' hours with students.'},{num:dfTwNum(d.slots_total),label:'Class slots assigned to you, '+dfTwNum(d.slots_active)+' still active.'},{num:dfTwNum(days.length),label:'Different days you taught.'}]});}
+  var sts=d.students||[];
+  if(sts.length){
+    var act=sts.filter(function(x){return x.active;}).map(function(x){return dfTwFirst(x.name);});
+    out.push({id:'students',bg:'#2B3FD6',fg:'#FFFFFF',eyebrow:'Your students',big:String(sts.length),title:sts.length===1?'student taught this year':'students taught this year',cards:[{k:'Completed tutoring',t:(d.completed>0?String(d.completed):'0 so far'),s:d.completed>0?'Students you taught who finished the programme.':'Nobody you teach has been marked complete yet.',bg:'#D7F25C'},{k:'Still learning with you',t:act.length+' active',s:act.slice(0,4).join(', ')+'.',bg:'#1ED760'}]});
+  }
+  if(d.earned>0){out.push({id:'earnings',bg:'#FF7A2F',fg:'#121212',eyebrow:'What you earned',big:'₦'+dfTwNum(d.earned),title:'paid to you on Deo Fortis',note:'Across '+dfTwNum(d.payouts)+(d.payouts===1?' payout':' payouts')+' in '+yr+'. Paid payouts only.'});}
+  if(d.recalls>0){out.push({id:'recalls',bg:'#D7F25C',fg:'#121212',eyebrow:'Your recalls',big:dfTwNum(d.recalls),title:d.recalls===1?'recall request fulfilled':'recall requests fulfilled',sub:'Content you made for students on request.'});}
+  var bm=d.by_month||{},bk=Object.keys(bm).sort(function(a,b){return bm[b]-bm[a];}),dw=d.by_dow||{},dk=Object.keys(dw).sort(function(a,b){return dw[b]-dw[a];});
+  var MN=['January','February','March','April','May','June','July','August','September','October','November','December'],DN=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+  if(bk.length&&dk.length){
+    var bus=(d.busiest||[]);
+    out.push({id:'rhythm',bg:'#5A2DD8',fg:'#FFFFFF',eyebrow:'Your rhythm',title:'When you taught most',cards:[{k:'Busiest month',t:MN[+bk[0]-1]+': '+bm[bk[0]]+' classes',s:'That is '+(bm[bk[0]]*2)+' hours in one month.',bg:'#D7F25C'},{k:'Busiest weekday',t:DN[+dk[0]]+': '+dw[dk[0]]+' classes',s:'Your most-taught day of the week.',bg:'#1ED760'}],note:bus.length?'Your busiest days: '+bus.map(function(b){return dfTwDate(b.d)+' ('+b.c+')';}).join(', ')+'.':''});
+  }
+  var sk=dfTwStreak(days);
+  if(sk.len>=2){out.push({id:'streak',bg:'#FF7A2F',fg:'#121212',eyebrow:'Your longest streak',big:String(sk.len),title:'days of teaching in a row',sub:'From '+dfTwDate(sk.from)+' to '+dfTwDate(sk.to)+'.'});}
+  var withT=sts.filter(function(x){return x.tests>=10&&x.avgpct!=null;}).sort(function(a,b){return b.avgpct-a.avgpct;});
+  var imp=sts.filter(function(x){return x.tests>=20&&x.first10!=null&&x.last10!=null&&(x.last10-x.first10)>0;}).sort(function(a,b){return (b.last10-b.first10)-(a.last10-a.first10);});
+  if(withT.length){
+    var cards=[];
+    if(imp.length){var m=imp[0];cards.push({k:'Most improved',t:m.name,s:'Up '+Math.round(m.last10-m.first10)+' points: '+Math.round(m.first10)+'% on the first 10 tests, '+Math.round(m.last10)+'% on the latest 10.',bg:'#D7F25C'});}
+    var mc=sts.slice().sort(function(a,b){return b.att-a.att;})[0];
+    if(mc&&mc.att>0&&(!withT.length||mc.name!==withT[0].name))cards.push({k:'Most classes with you',t:mc.name,s:mc.att+' classes and '+mc.tests+' tests.',bg:'#1ED760'});
+    out.push({id:'best',bg:'#1ED760',fg:'#121212',eyebrow:'Your best performing student',big:Math.round(withT[0].avgpct)+'%',title:withT[0].name+', average across '+withT[0].tests+' tests',cards:cards.length?cards:undefined});
+  }
+  if(d.top_improver&&d.top_improver.name){
+    var ti=d.top_improver;
+    out.push({id:'guess',bg:'#5A2DD8',fg:'#FFFFFF',center:true,eyebrow:'One more thing',big:'Guess what?',title:'You taught the most improved student on the platform.',sub:'Tap to see who it is.'});
+    out.push({id:'reveal',bg:'#D7F25C',fg:'#121212',center:true,eyebrow:'Most improved on Deo Fortis',big:ti.name,title:'Up '+Math.round(ti.gain)+' points',sub:Math.round(ti.first10)+'% on their first 10 tests, '+Math.round(ti.last10)+'% on their latest 10. You were part of that.'});
+  }
+  var rt=d.rating;
+  if(rt&&rt.n>0){
+    var vals=[['Preparation',rt.prep],['Clarity',rt.clar],['Punctuality',rt.punc],['Schedule',rt.sched]].filter(function(x){return x[1]!=null;});
+    if(vals.length){
+      var ov=vals.reduce(function(a,x){return a+Number(x[1]);},0)/vals.length;
+      out.push({id:'rating',bg:'#2B3FD6',fg:'#FFFFFF',eyebrow:'Your tutor rating',title:(Math.round(ov*10)/10).toFixed(1)+' out of 5 overall',bars:vals.sort(function(a,b){return b[1]-a[1];}).map(function(x){return{label:x[0],val:Number(x[1]).toFixed(1),pct:Number(x[1])/5*100};}),note:'Average of '+rt.n+(rt.n===1?' student review.':' student reviews.')});
+    }
+  }
+  out.push({id:'close',bg:'#D7F25C',fg:'#121212',center:true,eyebrow:'Deo Fortis',big:'Keep going, '+first+'.',sub:'Everyone is gifted. Thank you for helping them see it.'});
+  return out;
+}
+function dfTutorWrappedCard(){
+  return dfWrappedCard({
+    title:'Your '+DF_WRAPPED_YEAR+' Tutor Wrapped',
+    sub:'Your classes, students, earnings and rating this year.',
+    loading:'Loading your Tutor Wrapped…',
+    empty:'Your Tutor Wrapped fills up as you teach classes. Check back soon.',
+    build:async function(){
+      var r=await sb.rpc('my_tutor_wrapped',{p_year:DF_WRAPPED_YEAR});
+      if(r.error)throw r.error;
+      return dfTutorWrappedBuild(r.data);
+    }
+  });
+}
+
+function dfWrappedCard(opts){
+  opts=opts||{};
   if(new Date()>=new Date(DF_WRAPPED_YEAR+1,0,2))return document.createDocumentFragment();
   if(!document.getElementById('df-wrcard-css')){
     var st=document.createElement('style');st.id='df-wrcard-css';
@@ -248,14 +325,15 @@ function dfWrappedCard(){
   var c=dfWrEl('div','df-wrcard',null,'cursor:pointer;border-radius:12px;padding:22px 24px;margin-bottom:20px;background:linear-gradient(120deg,#14110D 0%,#241D12 100%);border:1px solid rgba(184,146,46,0.6);border-left:4px solid #B8922E;color:#F3EBDD;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap');
   var left=dfWrEl('div','',null,'min-width:200px;flex:1;position:relative;z-index:1');
   left.appendChild(dfWrEl('div','','NEW',"display:inline-block;font-family:'Plus Jakarta Sans',sans-serif;font-size:10px;font-weight:800;letter-spacing:1.5px;padding:4px 10px;border-radius:999px;background:rgba(126,184,164,0.2);color:#7EB8A4;margin-bottom:10px"));
-  left.appendChild(dfWrEl('div','','Your '+DF_WRAPPED_YEAR+' Wrapped',"font-family:'Plus Jakarta Sans',sans-serif;font-size:28px;font-weight:800;letter-spacing:-.02em;line-height:1.1;color:#E3B94A"));
-  left.appendChild(dfWrEl('div','','Your mistakes, milestones, study time and subjects.',"font-family:'Plus Jakarta Sans',sans-serif;font-size:13px;font-weight:500;margin-top:6px;color:#D9D0BE"));
+  left.appendChild(dfWrEl('div','',opts.title||('Your '+DF_WRAPPED_YEAR+' Wrapped'),"font-family:'Plus Jakarta Sans',sans-serif;font-size:28px;font-weight:800;letter-spacing:-.02em;line-height:1.1;color:#E3B94A"));
+  left.appendChild(dfWrEl('div','',opts.sub||'Your mistakes, milestones, study time and subjects.',"font-family:'Plus Jakarta Sans',sans-serif;font-size:13px;font-weight:500;margin-top:6px;color:#D9D0BE"));
   var b=dfWrEl('button','','See it \u2192',"position:relative;z-index:1;font-family:'Plus Jakarta Sans',sans-serif;font-size:13px;font-weight:800;padding:11px 22px;border-radius:999px;border:0;background:#E3B94A;color:#14110D;cursor:pointer");
   c.appendChild(left);c.appendChild(b);
-  c.onclick=function(){dfWrappedOpen();};
+  c.onclick=function(){dfWrappedOpen(opts.build?opts:null);};
   return c;
 }
-async function dfWrappedOpen(){
+async function dfWrappedOpen(opts){
+  opts=opts||{};
   if(document.getElementById('df-wrapped'))return;
   dfWrEnsureCss();
   var ov=document.createElement('div');ov.id='df-wrapped';
@@ -299,8 +377,9 @@ async function dfWrappedOpen(){
   }
   function go(d){var n=idx+d;if(n<0)return;if(n>=slides.length){close();return;}idx=n;paint();}
   prev.onclick=function(){go(-1);};next.onclick=function(){go(1);};
-  message('Loading your Wrapped…');
+  message(opts.loading||'Loading your Wrapped…');
   try{
+    if(opts.build){slides=await opts.build();}else{
     var uid=S.user.id;
     var _wrComp=null;
     if(!_wrComp){try{var _cp=await sb.rpc('my_program_completion');if(_cp&&!_cp.error&&_cp.data)_wrComp=_cp.data;}catch(_e){}}
@@ -321,8 +400,9 @@ async function dfWrappedOpen(){
     pr[6].forEach(function(r){if(r.created_at)actDates.push(dfWrKey(r.created_at));});
     var rd=S.profile&&S.profile.rest_days;
     slides=dfWrappedBuild({name:S.profile&&S.profile.full_name,createdAt:S.profile&&S.profile.created_at,totalMinutes:S.profile&&S.profile.total_study_minutes,points:S.profile&&S.profile.total_points,results:results,attendance:pr[0],errors:pr[1],sessions:pr[2],activityDates:actDates,restDays:Array.isArray(rd)?rd:[],completedAt:(_wrComp&&_wrComp.completed_at)||null,year:DF_WRAPPED_YEAR});
+    }
   }catch(e){console.error('Wrapped failed',e);message('We couldn’t load your Wrapped right now. Please try again in a moment.');return;}
-  if(slides.length<4){message('Your Wrapped fills up as you take classes and tests. Check back soon.');return;}
+  if(slides.length<4){message(opts.empty||'Your Wrapped fills up as you take classes and tests. Check back soon.');return;}
   paint();
 }
 const ADMIN_FN='https://yygjkqkzbdjnyyrrhdku.supabase.co/functions/v1/admin-actions';
@@ -11502,7 +11582,7 @@ tabDefs.forEach(([id,label])=>{
 const adminLayout=div({cls:'df-admin-layout',style:{display:'flex',minHeight:'calc(100vh - 57px)'}});
 const _adminWn=dfWhatsNewCard('admin',{superAdmin:panelIsSuperAdmin,tutor:panelIsTutor,availability:(panelIsSuperAdmin||panelTeamRole==='manager')});
 const _adminPa=dfPushAnnounceCard(true);
-adminLayout.append(sidebar,div({style:{flex:'1',overflowY:'auto'}},[tabs,_adminPa?div({style:{padding:'20px 24px 0'}},[_adminPa]):null,_adminWn?div({style:{padding:'20px 24px 0'}},[_adminWn]):null,content]));
+adminLayout.append(sidebar,div({style:{flex:'1',overflowY:'auto'}},[tabs,_adminPa?div({style:{padding:'20px 24px 0'}},[_adminPa]):null,_adminWn?div({style:{padding:'20px 24px 0'}},[_adminWn]):null,(panelIsTutor?(function(){try{return div({style:{padding:'20px 24px 0'}},[dfTutorWrappedCard()]);}catch(_te){console.error('Tutor Wrapped card',_te);return null;}})():null),content]));
 page.append(adminLayout);
 let currentFilter='pending';
 async function loadTab(tab){
