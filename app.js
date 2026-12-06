@@ -234,12 +234,13 @@ async function dfWrFetchAll(make){
   return out;
 }
 function dfWrappedCard(){
-  var c=dfWrEl('div','',null,'cursor:pointer;border-radius:14px;padding:22px 24px;margin-bottom:20px;background:linear-gradient(120deg,#1ED760 0%,#D7F25C 100%);color:#121212;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap');
+  if(new Date()>=new Date(DF_WRAPPED_YEAR+1,0,2))return document.createDocumentFragment();
+  var c=dfWrEl('div','',null,'cursor:pointer;border-radius:12px;padding:22px 24px;margin-bottom:20px;background:linear-gradient(120deg,#14110D 0%,#1E1912 100%);border:1px solid rgba(184,146,46,0.45);border-left:4px solid #B8922E;color:#F3EBDD;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap');
   var left=dfWrEl('div','',null,'min-width:200px;flex:1');
-  left.appendChild(dfWrEl('div','','NEW',"display:inline-block;font-size:10px;font-weight:800;letter-spacing:1.5px;padding:4px 10px;border-radius:999px;background:#121212;color:#D7F25C;margin-bottom:10px"));
-  left.appendChild(dfWrEl('div','','Your '+DF_WRAPPED_YEAR+' Wrapped',"font-family:'Plus Jakarta Sans',sans-serif;font-size:26px;font-weight:900;letter-spacing:-.02em;line-height:1.05"));
-  left.appendChild(dfWrEl('div','','Your mistakes, milestones, study time and subjects.',"font-size:13px;font-weight:600;margin-top:6px"));
-  var b=dfWrEl('button','','See it →',"font-family:inherit;font-size:13px;font-weight:800;padding:11px 20px;border-radius:999px;border:0;background:#121212;color:#fff;cursor:pointer");
+  left.appendChild(dfWrEl('div','','NEW',"display:inline-block;font-size:10px;font-weight:700;letter-spacing:1.5px;padding:4px 10px;border-radius:999px;background:rgba(126,184,164,0.18);color:#7EB8A4;margin-bottom:10px"));
+  left.appendChild(dfWrEl('div','','Your '+DF_WRAPPED_YEAR+' Wrapped',"font-family:Georgia,serif;font-style:italic;font-size:26px;font-weight:700;line-height:1.1;color:#B8922E"));
+  left.appendChild(dfWrEl('div','','Your mistakes, milestones, study time and subjects.',"font-size:13px;margin-top:6px;color:#CFC6B4"));
+  var b=dfWrEl('button','','See it \u2192',"font-family:inherit;font-size:13px;font-weight:700;padding:11px 20px;border-radius:999px;border:0;background:#B8922E;color:#14110D;cursor:pointer");
   c.appendChild(left);c.appendChild(b);
   c.onclick=function(){dfWrappedOpen();};
   return c;
@@ -3900,7 +3901,15 @@ function dfXmasSeason(){
   var n=new Date(),m=n.getMonth(),d=n.getDate();
   return m===DF_XMAS_START.m&&d>=DF_XMAS_START.d||m===DF_XMAS_END.m&&d<DF_XMAS_END.d;
 }
-function dfXmasActive(){return dfXmasSeason()||dfXmasPreviewOn();}
+// ===== VALENTINE DECOR: 1 February to 14 February (device date). Preview with ?val=on / ?val=off =====
+function dfValPreview(on){try{if(on)localStorage.setItem('df_val_preview','1');else localStorage.removeItem('df_val_preview');}catch(e){}return !!on;}
+(function(){try{var q=(location.search+' '+location.hash).match(/val=(on|off)/);if(q)dfValPreview(q[1]==='on');}catch(e){}})();
+function dfValPreviewOn(){try{return localStorage.getItem('df_val_preview')==='1';}catch(e){return false;}}
+function dfValSeason(){var n=new Date();return n.getMonth()===1&&n.getDate()<=14;}
+function dfDecorTheme(){return (dfValSeason()||(dfValPreviewOn()&&!dfXmasSeason()))?'val':'xmas';}
+function dfDecorEmoji(){return dfDecorTheme()==='val'?' \uD83D\uDC9D':' \uD83C\uDF84';}
+function dfDecorGreeting(){return dfDecorTheme()==='val'?'Happy Valentine\u2019s! Let\u2019s keep the momentum going.':'Merry Christmas! Let\u2019s keep the momentum going.';}
+function dfXmasActive(){return dfXmasSeason()||dfValSeason()||dfXmasPreviewOn()||dfValPreviewOn();}
 function dfXmasCss(){
   if(document.getElementById('df-xmas-css'))return;
   var st=document.createElement('style');st.id='df-xmas-css';
@@ -3928,7 +3937,7 @@ function dfXmasWrap(inner){
   var N=10,W=1200,path='M0 2';
   for(var k=0;k<N;k++){path+=' Q '+(W/N*k+W/N/2)+' 26 '+(W/N*(k+1))+' 2';}
   wire.innerHTML='<svg viewBox="0 0 '+W+' 30" preserveAspectRatio="none"><path d="'+path+'" fill="none" stroke="rgba(130,130,130,.55)" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>';
-  var cols=['#e5484d','#f2c14e','#3fb27f','#4aa3e8'];
+  var _val=dfDecorTheme()==='val';var cols=_val?['#e5484d','#ff7aa8','#f4a6c0','#c2185b']:['#e5484d','#f2c14e','#3fb27f','#4aa3e8'];
   for(var b=0;b<N;b++){
     var bulb=document.createElement('span');bulb.className='df-xmas-bulb';
     bulb.style.left=((b+0.5)/N*100)+'%';
@@ -3940,15 +3949,16 @@ function dfXmasWrap(inner){
   var snow=document.createElement('div');snow.className='df-xmas-snow';
   for(var s=0;s<22;s++){
     var f=document.createElement('i'),sz=2+Math.round(Math.random()*3);
-    f.style.left=(Math.random()*100)+'%';f.style.width=f.style.height=sz+'px';
+    f.style.left=(Math.random()*100)+'%';
+    if(_val){f.textContent='\u2665';f.style.background='none';f.style.borderRadius='0';f.style.fontStyle='normal';f.style.lineHeight='1';f.style.fontSize=(8+sz*2)+'px';f.style.color=cols[s%cols.length];}else{f.style.width=f.style.height=sz+'px';}
     f.style.animationDuration=(5+Math.random()*5)+'s';f.style.animationDelay=(-Math.random()*8)+'s';
     snow.appendChild(f);
   }
   wrap.appendChild(wire);wrap.appendChild(snow);if(inner)wrap.appendChild(inner);else{wrap.style.padding='34px 0 0';wrap.style.marginBottom='4px';}
-  if(inner&&!dfXmasSeason()&&dfXmasPreviewOn()){
+  if(inner&&!dfXmasSeason()&&!dfValSeason()&&(dfXmasPreviewOn()||dfValPreviewOn())){
     var note=document.createElement('div');note.className='df-xmas-note';
-    note.innerHTML='Christmas preview · only you see this · <a>turn off</a>';
-    note.querySelector('a').onclick=function(){dfXmasPreview(false);wrap.remove();};
+    note.innerHTML=(_val?'Valentine':'Christmas')+' preview · only you see this · <a>turn off</a>';
+    note.querySelector('a').onclick=function(){dfXmasPreview(false);dfValPreview(false);wrap.remove();};
     inner.appendChild(note);
   }
   return wrap;
@@ -4425,8 +4435,8 @@ function renderDashboard(){
     const firstName=((S.profile&&S.profile.full_name)||'Scholar').split(' ')[0];
     const _xm=dfXmasActive();
     const greetBox=div({style:{marginBottom:'20px'}},[
-        h('h1',{style:{fontFamily:"'Plus Jakarta Sans',sans-serif",fontSize:'28px',fontWeight:'700',margin:'0 0 4px'}},[greeting+', ',h('span',{style:{color:'var(--gold)'}},[firstName]),_xm?' \uD83C\uDF84':'']),
-        h('p',{cls:'muted',style:{fontSize:'13px',margin:'0'}},[_xm?'Merry Christmas! Let\u2019s keep the momentum going.':'Let\u2019s keep the momentum going.'])
+        h('h1',{style:{fontFamily:"'Plus Jakarta Sans',sans-serif",fontSize:'28px',fontWeight:'700',margin:'0 0 4px'}},[greeting+', ',h('span',{style:{color:'var(--gold)'}},[firstName]),_xm?dfDecorEmoji():'']),
+        h('p',{cls:'muted',style:{fontSize:'13px',margin:'0'}},[_xm?dfDecorGreeting():'Let\u2019s keep the momentum going.'])
       ]);
     content.append(_xm?dfXmasWrap(greetBox):greetBox);
 
@@ -8832,7 +8842,7 @@ streakPill.append(
 );
 const welcomeTop=div({style:{display:'flex',alignItems:'center',justifyContent:'space-between',gap:'8px',marginBottom:'8px',position:'relative',zIndex:'1'}});
 const welcomeHeading=h('h1',{cls:'df-welcome-heading'});
-welcomeHeading.innerHTML='<em style="color:var(--gold);font-style:italic">Welcome,</em> <span style="color:var(--teal)">'+(p.full_name||'Scholar')+'!</span>'+(dfXmasActive()?' \uD83C\uDF84':'');
+welcomeHeading.innerHTML='<em style="color:var(--gold);font-style:italic">Welcome,</em> <span style="color:var(--teal)">'+(p.full_name||'Scholar')+'!</span>'+(dfXmasActive()?dfDecorEmoji():'');
 welcomeTop.append(welcomeHeading,streakPill);
 greetingRow.append(
   tealSlash,tealLine,
