@@ -17,6 +17,303 @@ function dfLogo(){
   wrap.append(mark,name);
   return wrap;
 }
+// ===== DEO FORTIS WRAPPED (pure data -> slides) =====
+var DF_WRAPPED_YEAR=2026;
+var DF_WR_MONTHS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+var DF_WR_REASONS={knowledge_gap:'Knowledge gap',second_guessed:'Second-guessed',option_confusion:'Option confusion',question_misread:'Question misread',didnt_come_to_mind:'Didn’t come to mind',just_forgot:'Just forgot',careless:'Careless',fixated_on_detail:'Fixated on a detail',time_pressure:'Ran out of time'};
+function dfWrPad(n){return n<10?'0'+n:String(n);}
+function dfWrKey(v){var d=new Date(v);if(isNaN(d.getTime()))return'';return d.getFullYear()+'-'+dfWrPad(d.getMonth()+1)+'-'+dfWrPad(d.getDate());}
+function dfWrDay(key,year){var p=String(key).slice(0,10).split('-');var s=DF_WR_MONTHS[parseInt(p[1],10)-1]+' '+parseInt(p[2],10);return(String(year)&&p[0]!==String(year))?s+', '+p[0]:s;}
+function dfWrNum(n){return String(n).replace(/\B(?=(\d{3})+(?!\d))/g,',');}
+function dfWrHrs(n){var s=(Math.round(n*10)/10).toFixed(1);return s.replace(/\.0$/,'');}
+function dfWrSubject(title){
+  var t=String(title||'').toLowerCase();
+  if(/immunolog/.test(t))return'Immunology';
+  if(/cardi/.test(t))return'Cardiovascular';
+  if(/renal|kidney/.test(t))return'Renal';
+  if(/respir|pulmon/.test(t))return'Respiratory';
+  if(/endocrin/.test(t))return'Endocrine';
+  if(/reproduct/.test(t))return'Reproductive';
+  if(/^gi\b|gastro/.test(t))return'GI';
+  if(/heme|hemat|\bonc\b|oncolog/.test(t))return'Heme and Onc';
+  if(/psychiatr|psycholog/.test(t))return'Psychiatry';
+  if(/cns|neuro/.test(t))return'Neuro';
+  if(/msk|musculo|dermat/.test(t))return'MSK';
+  if(/biochem|nutrition|metabol|genetic|gene expression|connective/.test(t))return'Biochem and Genetics';
+  if(/bacteri|virolog|mycolog|parasit|antimicrob|microbiolog/.test(t))return'Microbiology';
+  if(/ethic|biostat|epidem/.test(t))return'Ethics and Biostats';
+  return null;
+}
+function dfWrLongestStreak(keys,restDays){
+  var seen={},days=[];
+  (keys||[]).forEach(function(k){var m=/^(\d{4})-(\d{2})-(\d{2})/.exec(String(k||''));if(!m)return;var n=Date.UTC(+m[1],+m[2]-1,+m[3]);if(!seen[n]){seen[n]=1;days.push(n);}});
+  if(!days.length)return{len:0};
+  days.sort(function(a,b){return a-b;});
+  var DN=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'],rest={};(restDays||[]).forEach(function(d){rest[String(d).slice(0,3)]=1;});
+  var best={len:0},cur=0,curStart=0,lastActive=0;
+  for(var d=days[0];d<=days[days.length-1];d+=86400000){
+    if(seen[d]){if(cur===0)curStart=d;cur++;lastActive=d;if(cur>best.len)best={len:cur,start:curStart,end:d};}
+    else if(!rest[DN[new Date(d).getUTCDay()]]){cur=0;}
+  }
+  return best;
+}
+function dfWrKeyFromUTC(n){var d=new Date(n);return d.getUTCFullYear()+'-'+dfWrPad(d.getUTCMonth()+1)+'-'+dfWrPad(d.getUTCDate());}
+function dfWrappedBuild(inp){
+  var Y=String(inp.year||DF_WRAPPED_YEAR);
+  var first=String(inp.name||'').trim().split(/\s+/)[0]||'';
+  var allRes=(inp.results||[]).filter(function(r){return r&&r.taken_at;});
+  var res=allRes.filter(function(r){return dfWrKey(r.taken_at).indexOf(Y)===0;}).sort(function(a,b){return new Date(a.taken_at)-new Date(b.taken_at);});
+  var att=(inp.attendance||[]).filter(function(a){return a&&a.status==='attended'&&String(a.class_date).indexOf(Y)===0;}).sort(function(a,b){return String(a.class_date)<String(b.class_date)?-1:1;});
+  var errs=inp.errors||[];
+  var slides=[];
+  // COVER
+  slides.push({id:'cover',bg:'#1ED760',fg:'#121212',center:true,eyebrow:first?first+', this one is yours':'This one is yours',big:'Your '+Y+' Wrapped',sub:'Your year with Deo Fortis, in your own numbers.'});
+  // JOINED
+  var joinKey=inp.createdAt?dfWrKey(inp.createdAt):'';
+  if(joinKey){
+    var jsub=[];
+    if(att.length)jsub.push('Your first class came on '+dfWrDay(String(att[0].class_date).slice(0,10),Y)+'.');
+    if(res.length)jsub.push('Your first test followed on '+dfWrDay(dfWrKey(res[0].taken_at),Y)+'.');
+    slides.push({id:'joined',bg:'#5A2DD8',fg:'#FFFFFF',center:true,eyebrow:'Where it began',big:dfWrDay(joinKey,Y),title:'You joined Deo Fortis',sub:jsub.join(' ')});
+  }
+  // MILESTONES
+  var ms=[];
+  if(joinKey)ms.push({key:joinKey,what:'You joined Deo Fortis'});
+  if(att.length)ms.push({key:String(att[0].class_date).slice(0,10),what:'Your first class'});
+  if(res.length){var r0=res[0];ms.push({key:dfWrKey(r0.taken_at),what:'Your first test'+(r0.total?': '+r0.score+' out of '+r0.total+' in '+r0.test_title:'')});}
+  var f90=null;for(var i=0;i<res.length;i++){if(res[i].total>=20&&res[i].score/res[i].total>=0.9){f90=res[i];break;}}
+  if(f90)ms.push({key:dfWrKey(f90.taken_at),what:'Your first 90%+ score: '+f90.score+' out of '+f90.total+' in '+f90.test_title});
+  var tN=0,cN=0,t_=[25,50,100,150,200,300],c_=[25,50,75,100,150,200,300];
+  t_.forEach(function(n){if(res.length>=n)tN=n;});c_.forEach(function(n){if(att.length>=n)cN=n;});
+  var tKey=tN?dfWrKey(res[tN-1].taken_at):'',cKey=cN?String(att[cN-1].class_date).slice(0,10):'';
+  if(tN&&cN&&tN===cN&&tKey===cKey)ms.push({key:cKey,what:cN+' classes and '+tN+' tests done'});
+  else{if(cN)ms.push({key:cKey,what:cN+' classes done'});if(tN)ms.push({key:tKey,what:tN+' tests done'});}
+  if(att.length>=5&&att.length!==cN){ms.push({key:String(att[att.length-1].class_date).slice(0,10),what:'Your '+att.length+(att.length%100>=11&&att.length%100<=13?'th':({1:'st',2:'nd',3:'rd'}[att.length%10]||'th'))+' class'});}
+  var doneKey=inp.completedAt?dfWrKey(inp.completedAt):'';
+  if(doneKey)ms.push({key:doneKey,what:'You completed your tutoring programme'});
+  ms.sort(function(a,b){return a.key<b.key?-1:a.key>b.key?1:0;});
+  if(ms.length>=3)slides.push({id:'milestones',bg:'#2B3FD6',fg:'#FFFFFF',eyebrow:'Your milestones',title:'The moments that counted',rows:ms.map(function(m){return{when:dfWrDay(m.key,Y),what:m.what};})});
+  // NUMBERS
+  var classHrs=att.reduce(function(s,a){return s+(parseFloat(a.duration_hours)||0);},0);
+  var qTotal=res.reduce(function(s,r){return s+(r.total||0);},0);
+  if(att.length||res.length){
+    var stats=[];
+    if(att.length)stats.push({num:dfWrNum(att.length),label:'Classes attended'+(classHrs>0?', '+dfWrNum(Math.round(classHrs))+' hours with your tutors.':'.')});
+    if(res.length)stats.push({num:dfWrNum(res.length),label:'Tests taken between '+dfWrDay(dfWrKey(res[0].taken_at),Y)+' and '+dfWrDay(dfWrKey(res[res.length-1].taken_at),Y)+'.'});
+    if(qTotal)stats.push({num:dfWrNum(qTotal),label:'Questions across the tests you took.'});
+    slides.push({id:'numbers',bg:'#FF6FB5',fg:'#121212',eyebrow:'Your year in numbers',title:'You showed up',stats:stats,note:(inp.points>0?'You also earned '+dfWrNum(inp.points)+' points on the platform.':'')});
+  }
+  // MISTAKES
+  var counts={};errs.forEach(function(e){if(e&&e.reason)counts[e.reason]=(counts[e.reason]||0)+1;});
+  var keys=Object.keys(counts).sort(function(a,b){return counts[b]-counts[a];});
+  var errTotal=keys.reduce(function(s,k){return s+counts[k];},0);
+  if(errTotal>=5){
+    var top=keys.slice(0,6);
+    var tw=(counts.second_guessed||0)+(counts.option_confusion||0)+(counts.question_misread||0);
+    slides.push({id:'mistakes',bg:'#FF7A2F',fg:'#121212',eyebrow:'Your mistakes',title:'You logged '+dfWrNum(errTotal)+' mistakes',bars:top.map(function(k){return{label:DF_WR_REASONS[k]||k,val:String(counts[k]),pct:counts[k]/counts[top[0]]*100};}),note:(tw/errTotal>=0.3?dfWrNum(tw)+' of them came from second-guessing, option confusion or misreading.':'')});
+    // CLUSTERS
+    var titleById={};allRes.forEach(function(r){titleById[r.id]=r.test_title;});
+    var sc={},sr={},linked=0;
+    errs.forEach(function(e){var s=dfWrSubject(titleById[e.result_id]);if(!s)return;linked++;sc[s]=(sc[s]||0)+1;sr[s]=sr[s]||{};sr[s][e.reason]=(sr[s][e.reason]||0)+1;});
+    var sk=Object.keys(sc).sort(function(a,b){return sc[b]-sc[a];});
+    if(linked>=10&&sk.length>=3){
+      var tk=sk.slice(0,5);
+      var topR=tk.slice(0,3).map(function(s){return Object.keys(sr[s]).sort(function(a,b){return sr[s][b]-sr[s][a];})[0];});
+      var nt='Counts the '+dfWrNum(linked)+' mistakes that can be tied to a subject.';
+      if(topR[0]&&topR[0]===topR[1]&&topR[1]===topR[2]&&DF_WR_REASONS[topR[0]])nt+=(topR[0]==='knowledge_gap'?' Knowledge gaps led in ':' “'+DF_WR_REASONS[topR[0]]+'” was the top reason in ')+tk[0]+', '+tk[1]+' and '+tk[2]+'.';
+      slides.push({id:'clusters',bg:'#2B3FD6',fg:'#FFFFFF',eyebrow:'Where they clustered',title:'Your most-missed subjects',bars:tk.map(function(s){return{label:s,val:String(sc[s]),pct:sc[s]/sc[tk[0]]*100};}),note:nt});
+    }
+  }
+  // HOURS
+  var mins=parseInt(inp.totalMinutes,10)||0;
+  var daily={};
+  function addDay(key,type,h){if(!key||key.indexOf(Y)!==0||!(h>0))return;var d=daily[key]||(daily[key]={total:0,cls:0,tests:0,timer:0});d.total+=h;d[type]+=h;}
+  att.forEach(function(a){addDay(String(a.class_date).slice(0,10),'cls',parseFloat(a.duration_hours)||0);});
+  res.forEach(function(r){addDay(dfWrKey(r.taken_at),'tests',(r.time_taken_seconds||0)/3600);});
+  (inp.sessions||[]).forEach(function(s){addDay(dfWrKey(s.started_at),'timer',(s.duration_minutes||0)/60);});
+  var dk=Object.keys(daily).sort(function(a,b){return daily[b].total-daily[a].total;});
+  if(mins>=30){
+    var hs=mins>=60?{big:dfWrNum(Math.round(mins/60)),unit:'hours on the platform'}:{big:String(mins),unit:'minutes on the platform'};
+    var hs_={id:'hours',bg:'#5A2DD8',fg:'#FFFFFF',eyebrow:'Your study time',big:hs.big,title:hs.unit};
+    if(dk.length){
+      var d0=daily[dk[0]],parts=[];
+      if(d0.cls>0)parts.push(dfWrHrs(d0.cls)+' in class');
+      if(d0.tests>0)parts.push(dfWrHrs(d0.tests)+' on tests');
+      if(d0.timer>0)parts.push(dfWrHrs(d0.timer)+' on the timer');
+      hs_.cards=[{k:'Your busiest day',t:dfWrDay(dk[0],Y)+': '+dfWrHrs(d0.total)+' hours',s:parts.join(', ')+'.',bg:'#D7F25C'}];
+      if(dk.length>=3)hs_.cards.push({k:'Close behind',t:dfWrDay(dk[1],Y)+' and '+dfWrDay(dk[2],Y),s:dfWrHrs(daily[dk[1]].total)+' hours and '+dfWrHrs(daily[dk[2]].total)+' hours.',bg:'#1ED760'});
+      hs_.note='Busiest day counts classes, tests and timer sessions. Flashcard time isn’t dated.';
+    }
+    slides.push(hs_);
+  }
+  // STREAK (longest run of consecutive days with recorded activity)
+  var actKeys=[];
+  att.forEach(function(a){actKeys.push(String(a.class_date).slice(0,10));});
+  res.forEach(function(r){actKeys.push(dfWrKey(r.taken_at));});
+  (inp.sessions||[]).forEach(function(x){actKeys.push(dfWrKey(x.started_at));});
+  (inp.activityDates||[]).forEach(function(k){actKeys.push(k);});
+  actKeys=actKeys.filter(function(k){return k&&String(k).indexOf(Y)===0;});
+  var ls=dfWrLongestStreak(actKeys,inp.restDays);
+  if(ls.len>=2){
+    var hasRest=(inp.restDays||[]).length>0;
+    slides.push({id:'streak',bg:'#FF7A2F',fg:'#121212',eyebrow:'Your longest streak',big:String(ls.len),title:'days in a row',sub:'From '+dfWrDay(dfWrKeyFromUTC(ls.start),Y)+' to '+dfWrDay(dfWrKeyFromUTC(ls.end),Y)+'.',note:'Counts days with a class, test, timer session or flashcards.'+(hasRest?' Your rest days don\u2019t break it.':'')});
+  }
+  // SUBJECTS (best attempt per test)
+  var best={};
+  res.forEach(function(r){if(!(r.total>0))return;var s=dfWrSubject(r.test_title);if(!s)return;var p=r.score/r.total,b=best[r.test_title];if(!b||p>b.p)best[r.test_title]={p:p,score:r.score,total:r.total,s:s};});
+  var sub={};Object.keys(best).forEach(function(t){var b=best[t];var o=sub[b.s]||(sub[b.s]={c:0,t:0});o.c+=b.score;o.t+=b.total;});
+  var list=Object.keys(sub).map(function(s){return{s:s,pct:Math.round(sub[s].c/sub[s].t*100)};}).sort(function(a,b){return b.pct-a.pct;});
+  if(list.length>=2){
+    var k=Math.min(5,Math.floor(list.length/2));
+    var strong=list.slice(0,k),weak=list.slice(list.length-k).reverse();
+    var barsOf=function(a){return a.map(function(x){return{label:x.s,val:x.pct+'%',pct:x.pct};});};
+    slides.push({id:'strongest',bg:'#1ED760',fg:'#121212',eyebrow:'Your strengths',title:'Your strongest subjects',bars:barsOf(strong),note:'Your best score on each test, grouped by subject.'});
+    slides.push({id:'weakest',bg:'#FF6FB5',fg:'#121212',eyebrow:'Room to grow',title:'Your weakest subjects',bars:barsOf(weak),note:'Your best score on each test, grouped by subject.'});
+  }
+  if(doneKey){
+    slides.push({id:'completed',bg:'#FF6FB5',fg:'#121212',center:true,eyebrow:'The finish line',big:dfWrDay(doneKey,Y),title:'You completed tutoring',sub:'Well done'+(first?', '+first:'')+'. Wishing you the very best in your exam.'});
+  }
+  slides.push({id:'close',bg:'#D7F25C',fg:'#121212',center:true,eyebrow:'Deo Fortis',big:'Keep going'+(first?', '+first:'')+'.',sub:'Everyone is gifted. See you in class.'});
+  return slides;
+}
+
+// ===== DEO FORTIS WRAPPED (UI) =====
+function dfWrEnsureCss(){
+  if(document.getElementById('df-wrapped-css'))return;
+  var st=document.createElement('style');st.id='df-wrapped-css';
+  st.textContent=''
+  +'#df-wrapped{position:fixed;top:0;left:0;right:0;bottom:0;z-index:100050;display:flex;flex-direction:column;font-family:"Plus Jakarta Sans",Inter,Arial,sans-serif;transition:background .35s ease,color .35s ease;overflow:hidden}'
+  +'#df-wrapped .dfw-top{position:absolute;top:0;left:0;right:0;padding:14px 16px 0;z-index:3;display:flex;flex-direction:column;gap:10px}'
+  +'#df-wrapped .dfw-segs{display:flex;gap:5px}'
+  +'#df-wrapped .dfw-seg{flex:1;height:4px;border-radius:2px;background:currentColor;opacity:.25}'
+  +'#df-wrapped .dfw-seg.on{opacity:1}'
+  +'#df-wrapped .dfw-x{align-self:flex-end;background:transparent;border:0;color:inherit;font-size:26px;line-height:1;cursor:pointer;padding:2px 6px;font-family:inherit}'
+  +'#df-wrapped .dfw-stage{flex:1;overflow-y:auto;display:flex;flex-direction:column}'
+  +'#df-wrapped .dfw-body{width:100%;max-width:760px;margin:0 auto;padding:96px 28px 120px;box-sizing:border-box;display:flex;flex-direction:column;flex:1}'
+  +'#df-wrapped .dfw-body.center{justify-content:center}'
+  +'#df-wrapped .dfw-pill{align-self:flex-start;font-size:13px;font-weight:800;padding:8px 16px;border-radius:999px;margin-bottom:22px}'
+  +'#df-wrapped .dfw-big{font-weight:900;line-height:.95;letter-spacing:-.04em;font-size:clamp(56px,17vw,132px);margin:0;overflow-wrap:break-word}'
+  +'#df-wrapped .dfw-title{font-weight:900;line-height:1.02;letter-spacing:-.03em;font-size:clamp(34px,8vw,64px);margin:0}'
+  +'#df-wrapped .dfw-sub{font-size:clamp(17px,3.6vw,24px);font-weight:600;line-height:1.35;margin:22px 0 0}'
+  +'#df-wrapped .dfw-note{font-size:14px;font-weight:600;line-height:1.4;margin:26px 0 0;opacity:.85}'
+  +'#df-wrapped .dfw-rows{margin-top:30px;display:flex;flex-direction:column}'
+  +'#df-wrapped .dfw-row{display:flex;gap:18px;align-items:baseline;padding:14px 0;border-top:2px solid rgba(255,255,255,.35)}'
+  +'#df-wrapped .dfw-when{flex:0 0 96px;font-size:14px;font-weight:800;color:#D7F25C}'
+  +'#df-wrapped .dfw-what{font-size:clamp(16px,3.4vw,22px);font-weight:700;line-height:1.3}'
+  +'#df-wrapped .dfw-bars{margin-top:28px;display:flex;flex-direction:column;gap:16px}'
+  +'#df-wrapped .dfw-bar-h{display:flex;justify-content:space-between;font-size:clamp(16px,3.4vw,22px);font-weight:800;margin-bottom:6px}'
+  +'#df-wrapped .dfw-track{height:16px;border-radius:8px;background:rgba(255,255,255,.22)}'
+  +'#df-wrapped .dfw-track.dk{background:rgba(18,18,18,.2)}'
+  +'#df-wrapped .dfw-fill{height:16px;border-radius:8px}'
+  +'#df-wrapped .dfw-stats{display:flex;flex-direction:column;gap:18px;margin-top:28px}'
+  +'#df-wrapped .dfw-stat{border-top:5px solid #121212;padding-top:12px}'
+  +'#df-wrapped .dfw-stat b{display:block;font-size:clamp(48px,13vw,92px);font-weight:900;letter-spacing:-.04em;line-height:1}'
+  +'#df-wrapped .dfw-stat span{font-size:clamp(15px,3.2vw,19px);font-weight:600}'
+  +'#df-wrapped .dfw-cards{display:flex;flex-direction:column;gap:14px;margin-top:26px}'
+  +'#df-wrapped .dfw-card{border-radius:20px;padding:18px 20px;color:#121212}'
+  +'#df-wrapped .dfw-card i{display:block;font-style:normal;font-size:13px;font-weight:800;margin-bottom:6px}'
+  +'#df-wrapped .dfw-card b{display:block;font-size:clamp(20px,4.6vw,28px);font-weight:900;letter-spacing:-.02em}'
+  +'#df-wrapped .dfw-card span{display:block;font-size:15px;font-weight:600;margin-top:4px}'
+  +'#df-wrapped .dfw-nav{position:absolute;top:0;bottom:0;width:30%;z-index:2;background:transparent;border:0;cursor:pointer}'
+  +'#df-wrapped .dfw-prev{left:0}#df-wrapped .dfw-next{right:0}'
+  +'#df-wrapped .dfw-hint{position:absolute;left:0;right:0;bottom:18px;text-align:center;font-size:12px;font-weight:700;opacity:.65;z-index:1;pointer-events:none}'
+  +'#df-wrapped .dfw-rise{animation:dfwRise .7s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0)*90ms)}'
+  +'@keyframes dfwRise{from{opacity:0;transform:translateY(34px)}}'
+  +'@media (prefers-reduced-motion:reduce){#df-wrapped .dfw-rise{animation:none}}';
+  document.head.appendChild(st);
+}
+function dfWrEl(tag,cls,text,style){var e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;if(style)e.style.cssText=style;return e;}
+async function dfWrFetchAll(make){
+  var out=[],from=0,step=1000;
+  for(var guard=0;guard<30;guard++){
+    var r=await make().range(from,from+step-1);
+    if(r.error)throw r.error;
+    var rows=r.data||[];out=out.concat(rows);
+    if(rows.length<step)break;from+=step;
+  }
+  return out;
+}
+function dfWrappedCard(){
+  var c=dfWrEl('div','',null,'cursor:pointer;border-radius:14px;padding:22px 24px;margin-bottom:20px;background:linear-gradient(120deg,#1ED760 0%,#D7F25C 100%);color:#121212;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap');
+  var left=dfWrEl('div','',null,'min-width:200px;flex:1');
+  left.appendChild(dfWrEl('div','','NEW',"display:inline-block;font-size:10px;font-weight:800;letter-spacing:1.5px;padding:4px 10px;border-radius:999px;background:#121212;color:#D7F25C;margin-bottom:10px"));
+  left.appendChild(dfWrEl('div','','Your '+DF_WRAPPED_YEAR+' Wrapped',"font-family:'Plus Jakarta Sans',sans-serif;font-size:26px;font-weight:900;letter-spacing:-.02em;line-height:1.05"));
+  left.appendChild(dfWrEl('div','','Your mistakes, milestones, study time and subjects.',"font-size:13px;font-weight:600;margin-top:6px"));
+  var b=dfWrEl('button','','See it →',"font-family:inherit;font-size:13px;font-weight:800;padding:11px 20px;border-radius:999px;border:0;background:#121212;color:#fff;cursor:pointer");
+  c.appendChild(left);c.appendChild(b);
+  c.onclick=function(){dfWrappedOpen();};
+  return c;
+}
+async function dfWrappedOpen(){
+  if(document.getElementById('df-wrapped'))return;
+  dfWrEnsureCss();
+  var ov=document.createElement('div');ov.id='df-wrapped';
+  ov.style.background='#121212';ov.style.color='#fff';
+  var stage=dfWrEl('div','dfw-stage');
+  var top=dfWrEl('div','dfw-top');
+  var segs=dfWrEl('div','dfw-segs');
+  var x=dfWrEl('button','dfw-x','×');x.setAttribute('aria-label','Close');
+  top.appendChild(segs);top.appendChild(x);
+  var prev=dfWrEl('button','dfw-nav dfw-prev');prev.setAttribute('aria-label','Previous');
+  var next=dfWrEl('button','dfw-nav dfw-next');next.setAttribute('aria-label','Next');
+  var hint=dfWrEl('div','dfw-hint','Tap to continue');
+  ov.appendChild(stage);ov.appendChild(prev);ov.appendChild(next);ov.appendChild(top);ov.appendChild(hint);
+  document.body.appendChild(ov);
+  var prevOverflow=document.body.style.overflow;document.body.style.overflow='hidden';
+  var slides=[],idx=0;
+  function close(){document.removeEventListener('keydown',onKey);document.body.style.overflow=prevOverflow;if(ov.parentNode)ov.parentNode.removeChild(ov);}
+  function onKey(e){if(e.key==='Escape')close();else if(e.key==='ArrowRight')go(1);else if(e.key==='ArrowLeft')go(-1);}
+  x.onclick=close;document.addEventListener('keydown',onKey);
+  function message(t){stage.innerHTML='';var b=dfWrEl('div','dfw-body center');b.appendChild(dfWrEl('p','dfw-sub',t));stage.appendChild(b);}
+  function paint(){
+    var s=slides[idx];
+    ov.style.background=s.bg;ov.style.color=s.fg;
+    segs.innerHTML='';
+    slides.forEach(function(_,i){segs.appendChild(dfWrEl('div','dfw-seg'+(i<=idx?' on':'')));});
+    stage.innerHTML='';stage.scrollTop=0;
+    var body=dfWrEl('div','dfw-body'+(s.center?' center':''));
+    var n=0;function add(e){e.classList.add('dfw-rise');e.style.setProperty('--i',String(n++));body.appendChild(e);}
+    var light=(s.fg==='#FFFFFF');
+    if(s.eyebrow){var p=dfWrEl('div','dfw-pill',s.eyebrow);p.style.background=light?'#D7F25C':'#121212';p.style.color=light?'#121212':'#fff';add(p);}
+    if(s.big)add(dfWrEl('h1','dfw-big',s.big));
+    if(s.title)add(dfWrEl('h2','dfw-title',s.title,s.big?'margin-top:14px':''));
+    if(s.sub)add(dfWrEl('p','dfw-sub',s.sub));
+    if(s.stats){var st=dfWrEl('div','dfw-stats');s.stats.forEach(function(t){var d=dfWrEl('div','dfw-stat');d.appendChild(dfWrEl('b','',t.num));d.appendChild(dfWrEl('span','',t.label));st.appendChild(d);});add(st);}
+    if(s.rows){var rw=dfWrEl('div','dfw-rows');s.rows.forEach(function(r){var d=dfWrEl('div','dfw-row');d.appendChild(dfWrEl('div','dfw-when',r.when));d.appendChild(dfWrEl('div','dfw-what',r.what));rw.appendChild(d);});add(rw);}
+    if(s.bars){var bw=dfWrEl('div','dfw-bars');s.bars.forEach(function(b){var d=dfWrEl('div','');var h=dfWrEl('div','dfw-bar-h');h.appendChild(dfWrEl('span','',b.label));h.appendChild(dfWrEl('span','',b.val));var tr=dfWrEl('div','dfw-track'+(light?'':' dk'));var f=dfWrEl('div','dfw-fill');f.style.width=Math.max(3,Math.min(100,b.pct))+'%';f.style.background=light?'#D7F25C':'#121212';tr.appendChild(f);d.appendChild(h);d.appendChild(tr);bw.appendChild(d);});add(bw);}
+    if(s.cards){var cw=dfWrEl('div','dfw-cards');s.cards.forEach(function(c){var d=dfWrEl('div','dfw-card');d.style.background=c.bg;d.appendChild(dfWrEl('i','',c.k));d.appendChild(dfWrEl('b','',c.t));if(c.s)d.appendChild(dfWrEl('span','',c.s));cw.appendChild(d);});add(cw);}
+    if(s.note)add(dfWrEl('p','dfw-note',s.note));
+    stage.appendChild(body);
+    hint.textContent=idx===slides.length-1?'Tap the × to close':'Tap to continue';
+  }
+  function go(d){var n=idx+d;if(n<0)return;if(n>=slides.length){close();return;}idx=n;paint();}
+  prev.onclick=function(){go(-1);};next.onclick=function(){go(1);};
+  message('Loading your Wrapped…');
+  try{
+    var uid=S.user.id;
+    var _wrComp=null;
+    if(!_wrComp){try{var _cp=await sb.rpc('my_program_completion');if(_cp&&!_cp.error&&_cp.data)_wrComp=_cp.data;}catch(_e){}}
+    var results=await dfWrFetchAll(function(){return sb.from('tutoring_results').select('id,test_title,score,total,taken_at,time_taken_seconds').eq('student_id',uid).order('taken_at',{ascending:true});});
+    var pr=await Promise.all([
+      dfWrFetchAll(function(){return sb.from('tutoring_class_attendance').select('class_date,duration_hours,status').eq('student_id',uid).order('class_date',{ascending:true});}),
+      dfWrFetchAll(function(){return sb.from('question_error_log').select('reason,result_id').eq('student_id',uid).order('created_at',{ascending:true});}),
+      dfWrFetchAll(function(){return sb.from('study_sessions').select('started_at,duration_minutes').eq('user_id',uid).not('ended_at','is',null).order('started_at',{ascending:true});}).catch(function(){return[];}),
+      dfWrFetchAll(function(){return sb.from('flashcard_daily_cards').select('day').eq('student_id',uid).order('day',{ascending:true});}).catch(function(){return[];}),
+      dfWrFetchAll(function(){return sb.from('tutoring_assessment_results').select('taken_at').eq('student_id',uid).order('taken_at',{ascending:true});}).catch(function(){return[];}),
+      dfWrFetchAll(function(){return sb.from('vignette_scores').select('created_at').eq('user_id',uid).order('created_at',{ascending:true});}).catch(function(){return[];}),
+      dfWrFetchAll(function(){return sb.from('anki_results').select('created_at').eq('user_id',uid).order('created_at',{ascending:true});}).catch(function(){return[];})
+    ]);
+    var actDates=[];
+    pr[3].forEach(function(r){if(r.day)actDates.push(String(r.day).slice(0,10));});
+    pr[4].forEach(function(r){if(r.taken_at)actDates.push(dfWrKey(r.taken_at));});
+    pr[5].forEach(function(r){if(r.created_at)actDates.push(dfWrKey(r.created_at));});
+    pr[6].forEach(function(r){if(r.created_at)actDates.push(dfWrKey(r.created_at));});
+    var rd=S.profile&&S.profile.rest_days;
+    slides=dfWrappedBuild({name:S.profile&&S.profile.full_name,createdAt:S.profile&&S.profile.created_at,totalMinutes:S.profile&&S.profile.total_study_minutes,points:S.profile&&S.profile.total_points,results:results,attendance:pr[0],errors:pr[1],sessions:pr[2],activityDates:actDates,restDays:Array.isArray(rd)?rd:[],completedAt:(_wrComp&&_wrComp.completed_at)||null,year:DF_WRAPPED_YEAR});
+  }catch(e){console.error('Wrapped failed',e);message('We couldn’t load your Wrapped right now. Please try again in a moment.');return;}
+  if(slides.length<4){message('Your Wrapped fills up as you take classes and tests. Check back soon.');return;}
+  paint();
+}
 const ADMIN_FN='https://yygjkqkzbdjnyyrrhdku.supabase.co/functions/v1/admin-actions';
 const PUBLIC_ADMIN_ACTIONS=['verify_admin','reset_password_with_code'];
 async function callAdminFn(action,payload){
@@ -4093,303 +4390,7 @@ function renderTab(){
 }
 
 
-// ===== DEO FORTIS WRAPPED (pure data -> slides) =====
-var DF_WRAPPED_YEAR=2026;
-var DF_WR_MONTHS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-var DF_WR_REASONS={knowledge_gap:'Knowledge gap',second_guessed:'Second-guessed',option_confusion:'Option confusion',question_misread:'Question misread',didnt_come_to_mind:'Didn’t come to mind',just_forgot:'Just forgot',careless:'Careless',fixated_on_detail:'Fixated on a detail',time_pressure:'Ran out of time'};
-function dfWrPad(n){return n<10?'0'+n:String(n);}
-function dfWrKey(v){var d=new Date(v);if(isNaN(d.getTime()))return'';return d.getFullYear()+'-'+dfWrPad(d.getMonth()+1)+'-'+dfWrPad(d.getDate());}
-function dfWrDay(key,year){var p=String(key).slice(0,10).split('-');var s=DF_WR_MONTHS[parseInt(p[1],10)-1]+' '+parseInt(p[2],10);return(String(year)&&p[0]!==String(year))?s+', '+p[0]:s;}
-function dfWrNum(n){return String(n).replace(/\B(?=(\d{3})+(?!\d))/g,',');}
-function dfWrHrs(n){var s=(Math.round(n*10)/10).toFixed(1);return s.replace(/\.0$/,'');}
-function dfWrSubject(title){
-  var t=String(title||'').toLowerCase();
-  if(/immunolog/.test(t))return'Immunology';
-  if(/cardi/.test(t))return'Cardiovascular';
-  if(/renal|kidney/.test(t))return'Renal';
-  if(/respir|pulmon/.test(t))return'Respiratory';
-  if(/endocrin/.test(t))return'Endocrine';
-  if(/reproduct/.test(t))return'Reproductive';
-  if(/^gi\b|gastro/.test(t))return'GI';
-  if(/heme|hemat|\bonc\b|oncolog/.test(t))return'Heme and Onc';
-  if(/psychiatr|psycholog/.test(t))return'Psychiatry';
-  if(/cns|neuro/.test(t))return'Neuro';
-  if(/msk|musculo|dermat/.test(t))return'MSK';
-  if(/biochem|nutrition|metabol|genetic|gene expression|connective/.test(t))return'Biochem and Genetics';
-  if(/bacteri|virolog|mycolog|parasit|antimicrob|microbiolog/.test(t))return'Microbiology';
-  if(/ethic|biostat|epidem/.test(t))return'Ethics and Biostats';
-  return null;
-}
-function dfWrLongestStreak(keys,restDays){
-  var seen={},days=[];
-  (keys||[]).forEach(function(k){var m=/^(\d{4})-(\d{2})-(\d{2})/.exec(String(k||''));if(!m)return;var n=Date.UTC(+m[1],+m[2]-1,+m[3]);if(!seen[n]){seen[n]=1;days.push(n);}});
-  if(!days.length)return{len:0};
-  days.sort(function(a,b){return a-b;});
-  var DN=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'],rest={};(restDays||[]).forEach(function(d){rest[String(d).slice(0,3)]=1;});
-  var best={len:0},cur=0,curStart=0,lastActive=0;
-  for(var d=days[0];d<=days[days.length-1];d+=86400000){
-    if(seen[d]){if(cur===0)curStart=d;cur++;lastActive=d;if(cur>best.len)best={len:cur,start:curStart,end:d};}
-    else if(!rest[DN[new Date(d).getUTCDay()]]){cur=0;}
-  }
-  return best;
-}
-function dfWrKeyFromUTC(n){var d=new Date(n);return d.getUTCFullYear()+'-'+dfWrPad(d.getUTCMonth()+1)+'-'+dfWrPad(d.getUTCDate());}
-function dfWrappedBuild(inp){
-  var Y=String(inp.year||DF_WRAPPED_YEAR);
-  var first=String(inp.name||'').trim().split(/\s+/)[0]||'';
-  var allRes=(inp.results||[]).filter(function(r){return r&&r.taken_at;});
-  var res=allRes.filter(function(r){return dfWrKey(r.taken_at).indexOf(Y)===0;}).sort(function(a,b){return new Date(a.taken_at)-new Date(b.taken_at);});
-  var att=(inp.attendance||[]).filter(function(a){return a&&a.status==='attended'&&String(a.class_date).indexOf(Y)===0;}).sort(function(a,b){return String(a.class_date)<String(b.class_date)?-1:1;});
-  var errs=inp.errors||[];
-  var slides=[];
-  // COVER
-  slides.push({id:'cover',bg:'#1ED760',fg:'#121212',center:true,eyebrow:first?first+', this one is yours':'This one is yours',big:'Your '+Y+' Wrapped',sub:'Your year with Deo Fortis, in your own numbers.'});
-  // JOINED
-  var joinKey=inp.createdAt?dfWrKey(inp.createdAt):'';
-  if(joinKey){
-    var jsub=[];
-    if(att.length)jsub.push('Your first class came on '+dfWrDay(String(att[0].class_date).slice(0,10),Y)+'.');
-    if(res.length)jsub.push('Your first test followed on '+dfWrDay(dfWrKey(res[0].taken_at),Y)+'.');
-    slides.push({id:'joined',bg:'#5A2DD8',fg:'#FFFFFF',center:true,eyebrow:'Where it began',big:dfWrDay(joinKey,Y),title:'You joined Deo Fortis',sub:jsub.join(' ')});
-  }
-  // MILESTONES
-  var ms=[];
-  if(joinKey)ms.push({key:joinKey,what:'You joined Deo Fortis'});
-  if(att.length)ms.push({key:String(att[0].class_date).slice(0,10),what:'Your first class'});
-  if(res.length){var r0=res[0];ms.push({key:dfWrKey(r0.taken_at),what:'Your first test'+(r0.total?': '+r0.score+' out of '+r0.total+' in '+r0.test_title:'')});}
-  var f90=null;for(var i=0;i<res.length;i++){if(res[i].total>=20&&res[i].score/res[i].total>=0.9){f90=res[i];break;}}
-  if(f90)ms.push({key:dfWrKey(f90.taken_at),what:'Your first 90%+ score: '+f90.score+' out of '+f90.total+' in '+f90.test_title});
-  var tN=0,cN=0,t_=[25,50,100,150,200,300],c_=[25,50,75,100,150,200,300];
-  t_.forEach(function(n){if(res.length>=n)tN=n;});c_.forEach(function(n){if(att.length>=n)cN=n;});
-  var tKey=tN?dfWrKey(res[tN-1].taken_at):'',cKey=cN?String(att[cN-1].class_date).slice(0,10):'';
-  if(tN&&cN&&tN===cN&&tKey===cKey)ms.push({key:cKey,what:cN+' classes and '+tN+' tests done'});
-  else{if(cN)ms.push({key:cKey,what:cN+' classes done'});if(tN)ms.push({key:tKey,what:tN+' tests done'});}
-  if(att.length>=5&&att.length!==cN){ms.push({key:String(att[att.length-1].class_date).slice(0,10),what:'Your '+att.length+(att.length%100>=11&&att.length%100<=13?'th':({1:'st',2:'nd',3:'rd'}[att.length%10]||'th'))+' class'});}
-  var doneKey=inp.completedAt?dfWrKey(inp.completedAt):'';
-  if(doneKey)ms.push({key:doneKey,what:'You completed your tutoring programme'});
-  ms.sort(function(a,b){return a.key<b.key?-1:a.key>b.key?1:0;});
-  if(ms.length>=3)slides.push({id:'milestones',bg:'#2B3FD6',fg:'#FFFFFF',eyebrow:'Your milestones',title:'The moments that counted',rows:ms.map(function(m){return{when:dfWrDay(m.key,Y),what:m.what};})});
-  // NUMBERS
-  var classHrs=att.reduce(function(s,a){return s+(parseFloat(a.duration_hours)||0);},0);
-  var qTotal=res.reduce(function(s,r){return s+(r.total||0);},0);
-  if(att.length||res.length){
-    var stats=[];
-    if(att.length)stats.push({num:dfWrNum(att.length),label:'Classes attended'+(classHrs>0?', '+dfWrNum(Math.round(classHrs))+' hours with your tutors.':'.')});
-    if(res.length)stats.push({num:dfWrNum(res.length),label:'Tests taken between '+dfWrDay(dfWrKey(res[0].taken_at),Y)+' and '+dfWrDay(dfWrKey(res[res.length-1].taken_at),Y)+'.'});
-    if(qTotal)stats.push({num:dfWrNum(qTotal),label:'Questions across the tests you took.'});
-    slides.push({id:'numbers',bg:'#FF6FB5',fg:'#121212',eyebrow:'Your year in numbers',title:'You showed up',stats:stats,note:(inp.points>0?'You also earned '+dfWrNum(inp.points)+' points on the platform.':'')});
-  }
-  // MISTAKES
-  var counts={};errs.forEach(function(e){if(e&&e.reason)counts[e.reason]=(counts[e.reason]||0)+1;});
-  var keys=Object.keys(counts).sort(function(a,b){return counts[b]-counts[a];});
-  var errTotal=keys.reduce(function(s,k){return s+counts[k];},0);
-  if(errTotal>=5){
-    var top=keys.slice(0,6);
-    var tw=(counts.second_guessed||0)+(counts.option_confusion||0)+(counts.question_misread||0);
-    slides.push({id:'mistakes',bg:'#FF7A2F',fg:'#121212',eyebrow:'Your mistakes',title:'You logged '+dfWrNum(errTotal)+' mistakes',bars:top.map(function(k){return{label:DF_WR_REASONS[k]||k,val:String(counts[k]),pct:counts[k]/counts[top[0]]*100};}),note:(tw/errTotal>=0.3?dfWrNum(tw)+' of them came from second-guessing, option confusion or misreading.':'')});
-    // CLUSTERS
-    var titleById={};allRes.forEach(function(r){titleById[r.id]=r.test_title;});
-    var sc={},sr={},linked=0;
-    errs.forEach(function(e){var s=dfWrSubject(titleById[e.result_id]);if(!s)return;linked++;sc[s]=(sc[s]||0)+1;sr[s]=sr[s]||{};sr[s][e.reason]=(sr[s][e.reason]||0)+1;});
-    var sk=Object.keys(sc).sort(function(a,b){return sc[b]-sc[a];});
-    if(linked>=10&&sk.length>=3){
-      var tk=sk.slice(0,5);
-      var topR=tk.slice(0,3).map(function(s){return Object.keys(sr[s]).sort(function(a,b){return sr[s][b]-sr[s][a];})[0];});
-      var nt='Counts the '+dfWrNum(linked)+' mistakes that can be tied to a subject.';
-      if(topR[0]&&topR[0]===topR[1]&&topR[1]===topR[2]&&DF_WR_REASONS[topR[0]])nt+=(topR[0]==='knowledge_gap'?' Knowledge gaps led in ':' “'+DF_WR_REASONS[topR[0]]+'” was the top reason in ')+tk[0]+', '+tk[1]+' and '+tk[2]+'.';
-      slides.push({id:'clusters',bg:'#2B3FD6',fg:'#FFFFFF',eyebrow:'Where they clustered',title:'Your most-missed subjects',bars:tk.map(function(s){return{label:s,val:String(sc[s]),pct:sc[s]/sc[tk[0]]*100};}),note:nt});
-    }
-  }
-  // HOURS
-  var mins=parseInt(inp.totalMinutes,10)||0;
-  var daily={};
-  function addDay(key,type,h){if(!key||key.indexOf(Y)!==0||!(h>0))return;var d=daily[key]||(daily[key]={total:0,cls:0,tests:0,timer:0});d.total+=h;d[type]+=h;}
-  att.forEach(function(a){addDay(String(a.class_date).slice(0,10),'cls',parseFloat(a.duration_hours)||0);});
-  res.forEach(function(r){addDay(dfWrKey(r.taken_at),'tests',(r.time_taken_seconds||0)/3600);});
-  (inp.sessions||[]).forEach(function(s){addDay(dfWrKey(s.started_at),'timer',(s.duration_minutes||0)/60);});
-  var dk=Object.keys(daily).sort(function(a,b){return daily[b].total-daily[a].total;});
-  if(mins>=30){
-    var hs=mins>=60?{big:dfWrNum(Math.round(mins/60)),unit:'hours on the platform'}:{big:String(mins),unit:'minutes on the platform'};
-    var hs_={id:'hours',bg:'#5A2DD8',fg:'#FFFFFF',eyebrow:'Your study time',big:hs.big,title:hs.unit};
-    if(dk.length){
-      var d0=daily[dk[0]],parts=[];
-      if(d0.cls>0)parts.push(dfWrHrs(d0.cls)+' in class');
-      if(d0.tests>0)parts.push(dfWrHrs(d0.tests)+' on tests');
-      if(d0.timer>0)parts.push(dfWrHrs(d0.timer)+' on the timer');
-      hs_.cards=[{k:'Your busiest day',t:dfWrDay(dk[0],Y)+': '+dfWrHrs(d0.total)+' hours',s:parts.join(', ')+'.',bg:'#D7F25C'}];
-      if(dk.length>=3)hs_.cards.push({k:'Close behind',t:dfWrDay(dk[1],Y)+' and '+dfWrDay(dk[2],Y),s:dfWrHrs(daily[dk[1]].total)+' hours and '+dfWrHrs(daily[dk[2]].total)+' hours.',bg:'#1ED760'});
-      hs_.note='Busiest day counts classes, tests and timer sessions. Flashcard time isn’t dated.';
-    }
-    slides.push(hs_);
-  }
-  // STREAK (longest run of consecutive days with recorded activity)
-  var actKeys=[];
-  att.forEach(function(a){actKeys.push(String(a.class_date).slice(0,10));});
-  res.forEach(function(r){actKeys.push(dfWrKey(r.taken_at));});
-  (inp.sessions||[]).forEach(function(x){actKeys.push(dfWrKey(x.started_at));});
-  (inp.activityDates||[]).forEach(function(k){actKeys.push(k);});
-  actKeys=actKeys.filter(function(k){return k&&String(k).indexOf(Y)===0;});
-  var ls=dfWrLongestStreak(actKeys,inp.restDays);
-  if(ls.len>=2){
-    var hasRest=(inp.restDays||[]).length>0;
-    slides.push({id:'streak',bg:'#FF7A2F',fg:'#121212',eyebrow:'Your longest streak',big:String(ls.len),title:'days in a row',sub:'From '+dfWrDay(dfWrKeyFromUTC(ls.start),Y)+' to '+dfWrDay(dfWrKeyFromUTC(ls.end),Y)+'.',note:'Counts days with a class, test, timer session or flashcards.'+(hasRest?' Your rest days don\u2019t break it.':'')});
-  }
-  // SUBJECTS (best attempt per test)
-  var best={};
-  res.forEach(function(r){if(!(r.total>0))return;var s=dfWrSubject(r.test_title);if(!s)return;var p=r.score/r.total,b=best[r.test_title];if(!b||p>b.p)best[r.test_title]={p:p,score:r.score,total:r.total,s:s};});
-  var sub={};Object.keys(best).forEach(function(t){var b=best[t];var o=sub[b.s]||(sub[b.s]={c:0,t:0});o.c+=b.score;o.t+=b.total;});
-  var list=Object.keys(sub).map(function(s){return{s:s,pct:Math.round(sub[s].c/sub[s].t*100)};}).sort(function(a,b){return b.pct-a.pct;});
-  if(list.length>=2){
-    var k=Math.min(5,Math.floor(list.length/2));
-    var strong=list.slice(0,k),weak=list.slice(list.length-k).reverse();
-    var barsOf=function(a){return a.map(function(x){return{label:x.s,val:x.pct+'%',pct:x.pct};});};
-    slides.push({id:'strongest',bg:'#1ED760',fg:'#121212',eyebrow:'Your strengths',title:'Your strongest subjects',bars:barsOf(strong),note:'Your best score on each test, grouped by subject.'});
-    slides.push({id:'weakest',bg:'#FF6FB5',fg:'#121212',eyebrow:'Room to grow',title:'Your weakest subjects',bars:barsOf(weak),note:'Your best score on each test, grouped by subject.'});
-  }
-  if(doneKey){
-    slides.push({id:'completed',bg:'#FF6FB5',fg:'#121212',center:true,eyebrow:'The finish line',big:dfWrDay(doneKey,Y),title:'You completed tutoring',sub:'Well done'+(first?', '+first:'')+'. Wishing you the very best in your exam.'});
-  }
-  slides.push({id:'close',bg:'#D7F25C',fg:'#121212',center:true,eyebrow:'Deo Fortis',big:'Keep going'+(first?', '+first:'')+'.',sub:'Everyone is gifted. See you in class.'});
-  return slides;
-}
 
-// ===== DEO FORTIS WRAPPED (UI) =====
-function dfWrEnsureCss(){
-  if(document.getElementById('df-wrapped-css'))return;
-  var st=document.createElement('style');st.id='df-wrapped-css';
-  st.textContent=''
-  +'#df-wrapped{position:fixed;top:0;left:0;right:0;bottom:0;z-index:100050;display:flex;flex-direction:column;font-family:"Plus Jakarta Sans",Inter,Arial,sans-serif;transition:background .35s ease,color .35s ease;overflow:hidden}'
-  +'#df-wrapped .dfw-top{position:absolute;top:0;left:0;right:0;padding:14px 16px 0;z-index:3;display:flex;flex-direction:column;gap:10px}'
-  +'#df-wrapped .dfw-segs{display:flex;gap:5px}'
-  +'#df-wrapped .dfw-seg{flex:1;height:4px;border-radius:2px;background:currentColor;opacity:.25}'
-  +'#df-wrapped .dfw-seg.on{opacity:1}'
-  +'#df-wrapped .dfw-x{align-self:flex-end;background:transparent;border:0;color:inherit;font-size:26px;line-height:1;cursor:pointer;padding:2px 6px;font-family:inherit}'
-  +'#df-wrapped .dfw-stage{flex:1;overflow-y:auto;display:flex;flex-direction:column}'
-  +'#df-wrapped .dfw-body{width:100%;max-width:760px;margin:0 auto;padding:96px 28px 120px;box-sizing:border-box;display:flex;flex-direction:column;flex:1}'
-  +'#df-wrapped .dfw-body.center{justify-content:center}'
-  +'#df-wrapped .dfw-pill{align-self:flex-start;font-size:13px;font-weight:800;padding:8px 16px;border-radius:999px;margin-bottom:22px}'
-  +'#df-wrapped .dfw-big{font-weight:900;line-height:.95;letter-spacing:-.04em;font-size:clamp(56px,17vw,132px);margin:0;overflow-wrap:break-word}'
-  +'#df-wrapped .dfw-title{font-weight:900;line-height:1.02;letter-spacing:-.03em;font-size:clamp(34px,8vw,64px);margin:0}'
-  +'#df-wrapped .dfw-sub{font-size:clamp(17px,3.6vw,24px);font-weight:600;line-height:1.35;margin:22px 0 0}'
-  +'#df-wrapped .dfw-note{font-size:14px;font-weight:600;line-height:1.4;margin:26px 0 0;opacity:.85}'
-  +'#df-wrapped .dfw-rows{margin-top:30px;display:flex;flex-direction:column}'
-  +'#df-wrapped .dfw-row{display:flex;gap:18px;align-items:baseline;padding:14px 0;border-top:2px solid rgba(255,255,255,.35)}'
-  +'#df-wrapped .dfw-when{flex:0 0 96px;font-size:14px;font-weight:800;color:#D7F25C}'
-  +'#df-wrapped .dfw-what{font-size:clamp(16px,3.4vw,22px);font-weight:700;line-height:1.3}'
-  +'#df-wrapped .dfw-bars{margin-top:28px;display:flex;flex-direction:column;gap:16px}'
-  +'#df-wrapped .dfw-bar-h{display:flex;justify-content:space-between;font-size:clamp(16px,3.4vw,22px);font-weight:800;margin-bottom:6px}'
-  +'#df-wrapped .dfw-track{height:16px;border-radius:8px;background:rgba(255,255,255,.22)}'
-  +'#df-wrapped .dfw-track.dk{background:rgba(18,18,18,.2)}'
-  +'#df-wrapped .dfw-fill{height:16px;border-radius:8px}'
-  +'#df-wrapped .dfw-stats{display:flex;flex-direction:column;gap:18px;margin-top:28px}'
-  +'#df-wrapped .dfw-stat{border-top:5px solid #121212;padding-top:12px}'
-  +'#df-wrapped .dfw-stat b{display:block;font-size:clamp(48px,13vw,92px);font-weight:900;letter-spacing:-.04em;line-height:1}'
-  +'#df-wrapped .dfw-stat span{font-size:clamp(15px,3.2vw,19px);font-weight:600}'
-  +'#df-wrapped .dfw-cards{display:flex;flex-direction:column;gap:14px;margin-top:26px}'
-  +'#df-wrapped .dfw-card{border-radius:20px;padding:18px 20px;color:#121212}'
-  +'#df-wrapped .dfw-card i{display:block;font-style:normal;font-size:13px;font-weight:800;margin-bottom:6px}'
-  +'#df-wrapped .dfw-card b{display:block;font-size:clamp(20px,4.6vw,28px);font-weight:900;letter-spacing:-.02em}'
-  +'#df-wrapped .dfw-card span{display:block;font-size:15px;font-weight:600;margin-top:4px}'
-  +'#df-wrapped .dfw-nav{position:absolute;top:0;bottom:0;width:30%;z-index:2;background:transparent;border:0;cursor:pointer}'
-  +'#df-wrapped .dfw-prev{left:0}#df-wrapped .dfw-next{right:0}'
-  +'#df-wrapped .dfw-hint{position:absolute;left:0;right:0;bottom:18px;text-align:center;font-size:12px;font-weight:700;opacity:.65;z-index:1;pointer-events:none}'
-  +'#df-wrapped .dfw-rise{animation:dfwRise .7s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0)*90ms)}'
-  +'@keyframes dfwRise{from{opacity:0;transform:translateY(34px)}}'
-  +'@media (prefers-reduced-motion:reduce){#df-wrapped .dfw-rise{animation:none}}';
-  document.head.appendChild(st);
-}
-function dfWrEl(tag,cls,text,style){var e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;if(style)e.style.cssText=style;return e;}
-async function dfWrFetchAll(make){
-  var out=[],from=0,step=1000;
-  for(var guard=0;guard<30;guard++){
-    var r=await make().range(from,from+step-1);
-    if(r.error)throw r.error;
-    var rows=r.data||[];out=out.concat(rows);
-    if(rows.length<step)break;from+=step;
-  }
-  return out;
-}
-function dfWrappedCard(){
-  var c=dfWrEl('div','',null,'cursor:pointer;border-radius:14px;padding:22px 24px;margin-bottom:20px;background:linear-gradient(120deg,#1ED760 0%,#D7F25C 100%);color:#121212;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap');
-  var left=dfWrEl('div','',null,'min-width:200px;flex:1');
-  left.appendChild(dfWrEl('div','','NEW',"display:inline-block;font-size:10px;font-weight:800;letter-spacing:1.5px;padding:4px 10px;border-radius:999px;background:#121212;color:#D7F25C;margin-bottom:10px"));
-  left.appendChild(dfWrEl('div','','Your '+DF_WRAPPED_YEAR+' Wrapped',"font-family:'Plus Jakarta Sans',sans-serif;font-size:26px;font-weight:900;letter-spacing:-.02em;line-height:1.05"));
-  left.appendChild(dfWrEl('div','','Your mistakes, milestones, study time and subjects.',"font-size:13px;font-weight:600;margin-top:6px"));
-  var b=dfWrEl('button','','See it →',"font-family:inherit;font-size:13px;font-weight:800;padding:11px 20px;border-radius:999px;border:0;background:#121212;color:#fff;cursor:pointer");
-  c.appendChild(left);c.appendChild(b);
-  c.onclick=function(){dfWrappedOpen();};
-  return c;
-}
-async function dfWrappedOpen(){
-  if(document.getElementById('df-wrapped'))return;
-  dfWrEnsureCss();
-  var ov=document.createElement('div');ov.id='df-wrapped';
-  ov.style.background='#121212';ov.style.color='#fff';
-  var stage=dfWrEl('div','dfw-stage');
-  var top=dfWrEl('div','dfw-top');
-  var segs=dfWrEl('div','dfw-segs');
-  var x=dfWrEl('button','dfw-x','×');x.setAttribute('aria-label','Close');
-  top.appendChild(segs);top.appendChild(x);
-  var prev=dfWrEl('button','dfw-nav dfw-prev');prev.setAttribute('aria-label','Previous');
-  var next=dfWrEl('button','dfw-nav dfw-next');next.setAttribute('aria-label','Next');
-  var hint=dfWrEl('div','dfw-hint','Tap to continue');
-  ov.appendChild(stage);ov.appendChild(prev);ov.appendChild(next);ov.appendChild(top);ov.appendChild(hint);
-  document.body.appendChild(ov);
-  var prevOverflow=document.body.style.overflow;document.body.style.overflow='hidden';
-  var slides=[],idx=0;
-  function close(){document.removeEventListener('keydown',onKey);document.body.style.overflow=prevOverflow;if(ov.parentNode)ov.parentNode.removeChild(ov);}
-  function onKey(e){if(e.key==='Escape')close();else if(e.key==='ArrowRight')go(1);else if(e.key==='ArrowLeft')go(-1);}
-  x.onclick=close;document.addEventListener('keydown',onKey);
-  function message(t){stage.innerHTML='';var b=dfWrEl('div','dfw-body center');b.appendChild(dfWrEl('p','dfw-sub',t));stage.appendChild(b);}
-  function paint(){
-    var s=slides[idx];
-    ov.style.background=s.bg;ov.style.color=s.fg;
-    segs.innerHTML='';
-    slides.forEach(function(_,i){segs.appendChild(dfWrEl('div','dfw-seg'+(i<=idx?' on':'')));});
-    stage.innerHTML='';stage.scrollTop=0;
-    var body=dfWrEl('div','dfw-body'+(s.center?' center':''));
-    var n=0;function add(e){e.classList.add('dfw-rise');e.style.setProperty('--i',String(n++));body.appendChild(e);}
-    var light=(s.fg==='#FFFFFF');
-    if(s.eyebrow){var p=dfWrEl('div','dfw-pill',s.eyebrow);p.style.background=light?'#D7F25C':'#121212';p.style.color=light?'#121212':'#fff';add(p);}
-    if(s.big)add(dfWrEl('h1','dfw-big',s.big));
-    if(s.title)add(dfWrEl('h2','dfw-title',s.title,s.big?'margin-top:14px':''));
-    if(s.sub)add(dfWrEl('p','dfw-sub',s.sub));
-    if(s.stats){var st=dfWrEl('div','dfw-stats');s.stats.forEach(function(t){var d=dfWrEl('div','dfw-stat');d.appendChild(dfWrEl('b','',t.num));d.appendChild(dfWrEl('span','',t.label));st.appendChild(d);});add(st);}
-    if(s.rows){var rw=dfWrEl('div','dfw-rows');s.rows.forEach(function(r){var d=dfWrEl('div','dfw-row');d.appendChild(dfWrEl('div','dfw-when',r.when));d.appendChild(dfWrEl('div','dfw-what',r.what));rw.appendChild(d);});add(rw);}
-    if(s.bars){var bw=dfWrEl('div','dfw-bars');s.bars.forEach(function(b){var d=dfWrEl('div','');var h=dfWrEl('div','dfw-bar-h');h.appendChild(dfWrEl('span','',b.label));h.appendChild(dfWrEl('span','',b.val));var tr=dfWrEl('div','dfw-track'+(light?'':' dk'));var f=dfWrEl('div','dfw-fill');f.style.width=Math.max(3,Math.min(100,b.pct))+'%';f.style.background=light?'#D7F25C':'#121212';tr.appendChild(f);d.appendChild(h);d.appendChild(tr);bw.appendChild(d);});add(bw);}
-    if(s.cards){var cw=dfWrEl('div','dfw-cards');s.cards.forEach(function(c){var d=dfWrEl('div','dfw-card');d.style.background=c.bg;d.appendChild(dfWrEl('i','',c.k));d.appendChild(dfWrEl('b','',c.t));if(c.s)d.appendChild(dfWrEl('span','',c.s));cw.appendChild(d);});add(cw);}
-    if(s.note)add(dfWrEl('p','dfw-note',s.note));
-    stage.appendChild(body);
-    hint.textContent=idx===slides.length-1?'Tap the × to close':'Tap to continue';
-  }
-  function go(d){var n=idx+d;if(n<0)return;if(n>=slides.length){close();return;}idx=n;paint();}
-  prev.onclick=function(){go(-1);};next.onclick=function(){go(1);};
-  message('Loading your Wrapped…');
-  try{
-    var uid=S.user.id;
-    var _wrComp=(DATA&&DATA.completion)||null;
-    if(!_wrComp){try{var _cp=await sb.rpc('my_program_completion');if(_cp&&!_cp.error&&_cp.data)_wrComp=_cp.data;}catch(_e){}}
-    var results=(DATA&&DATA.results&&DATA.results.length)?DATA.results:await dfWrFetchAll(function(){return sb.from('tutoring_results').select('id,test_title,score,total,taken_at,time_taken_seconds').eq('student_id',uid).order('taken_at',{ascending:true});});
-    var pr=await Promise.all([
-      dfWrFetchAll(function(){return sb.from('tutoring_class_attendance').select('class_date,duration_hours,status').eq('student_id',uid).order('class_date',{ascending:true});}),
-      dfWrFetchAll(function(){return sb.from('question_error_log').select('reason,result_id').eq('student_id',uid).order('created_at',{ascending:true});}),
-      dfWrFetchAll(function(){return sb.from('study_sessions').select('started_at,duration_minutes').eq('user_id',uid).not('ended_at','is',null).order('started_at',{ascending:true});}).catch(function(){return[];}),
-      dfWrFetchAll(function(){return sb.from('flashcard_daily_cards').select('day').eq('student_id',uid).order('day',{ascending:true});}).catch(function(){return[];}),
-      dfWrFetchAll(function(){return sb.from('tutoring_assessment_results').select('taken_at').eq('student_id',uid).order('taken_at',{ascending:true});}).catch(function(){return[];}),
-      dfWrFetchAll(function(){return sb.from('vignette_scores').select('created_at').eq('user_id',uid).order('created_at',{ascending:true});}).catch(function(){return[];}),
-      dfWrFetchAll(function(){return sb.from('anki_results').select('created_at').eq('user_id',uid).order('created_at',{ascending:true});}).catch(function(){return[];})
-    ]);
-    var actDates=[];
-    pr[3].forEach(function(r){if(r.day)actDates.push(String(r.day).slice(0,10));});
-    pr[4].forEach(function(r){if(r.taken_at)actDates.push(dfWrKey(r.taken_at));});
-    pr[5].forEach(function(r){if(r.created_at)actDates.push(dfWrKey(r.created_at));});
-    pr[6].forEach(function(r){if(r.created_at)actDates.push(dfWrKey(r.created_at));});
-    var rd=S.profile&&S.profile.rest_days;
-    slides=dfWrappedBuild({name:S.profile&&S.profile.full_name,createdAt:S.profile&&S.profile.created_at,totalMinutes:S.profile&&S.profile.total_study_minutes,points:S.profile&&S.profile.total_points,results:results,attendance:pr[0],errors:pr[1],sessions:pr[2],activityDates:actDates,restDays:Array.isArray(rd)?rd:[],completedAt:(_wrComp&&_wrComp.completed_at)||null,year:DF_WRAPPED_YEAR});
-  }catch(e){console.error('Wrapped failed',e);message('We couldn’t load your Wrapped right now. Please try again in a moment.');return;}
-  if(slides.length<4){message('Your Wrapped fills up as you take classes and tests. Check back soon.');return;}
-  paint();
-}
 
 function renderDashboard(){
   const skel=div({});for(var _o=0;_o<4;_o++){skel.append(skelCard([['40%'],['60%']]));}
