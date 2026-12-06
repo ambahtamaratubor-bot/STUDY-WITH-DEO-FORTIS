@@ -235,12 +235,22 @@ async function dfWrFetchAll(make){
 }
 function dfWrappedCard(){
   if(new Date()>=new Date(DF_WRAPPED_YEAR+1,0,2))return document.createDocumentFragment();
-  var c=dfWrEl('div','',null,'cursor:pointer;border-radius:12px;padding:22px 24px;margin-bottom:20px;background:linear-gradient(120deg,#14110D 0%,#1E1912 100%);border:1px solid rgba(184,146,46,0.45);border-left:4px solid #B8922E;color:#F3EBDD;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap');
-  var left=dfWrEl('div','',null,'min-width:200px;flex:1');
-  left.appendChild(dfWrEl('div','','NEW',"display:inline-block;font-size:10px;font-weight:700;letter-spacing:1.5px;padding:4px 10px;border-radius:999px;background:rgba(126,184,164,0.18);color:#7EB8A4;margin-bottom:10px"));
-  left.appendChild(dfWrEl('div','','Your '+DF_WRAPPED_YEAR+' Wrapped',"font-family:Georgia,serif;font-style:italic;font-size:26px;font-weight:700;line-height:1.1;color:#B8922E"));
-  left.appendChild(dfWrEl('div','','Your mistakes, milestones, study time and subjects.',"font-size:13px;margin-top:6px;color:#CFC6B4"));
-  var b=dfWrEl('button','','See it \u2192',"font-family:inherit;font-size:13px;font-weight:700;padding:11px 20px;border-radius:999px;border:0;background:#B8922E;color:#14110D;cursor:pointer");
+  if(!document.getElementById('df-wrcard-css')){
+    var st=document.createElement('style');st.id='df-wrcard-css';
+    st.textContent='@keyframes dfWrPulse{0%,100%{box-shadow:0 0 14px 1px rgba(184,146,46,.35),0 0 0 0 rgba(184,146,46,.45);transform:scale(1);}50%{box-shadow:0 0 38px 8px rgba(184,146,46,.65),0 0 0 8px rgba(184,146,46,0);transform:scale(1.012);}}'+
+    '@keyframes dfWrShine{0%{transform:translateX(-120%) skewX(-20deg);}60%,100%{transform:translateX(260%) skewX(-20deg);}}'+
+    '.df-wrcard{position:relative;overflow:hidden;animation:dfWrPulse 2.2s ease-in-out infinite;}'+
+    '.df-wrcard:hover{animation-play-state:paused;box-shadow:0 0 40px 8px rgba(184,146,46,.7);}'+
+    '.df-wrcard:after{content:"";position:absolute;top:0;left:0;width:40%;height:100%;background:linear-gradient(90deg,transparent,rgba(255,236,170,.28),transparent);animation:dfWrShine 3.6s ease-in-out infinite;pointer-events:none;}'+
+    '@media (prefers-reduced-motion:reduce){.df-wrcard,.df-wrcard:after{animation:none;}}';
+    document.head.appendChild(st);
+  }
+  var c=dfWrEl('div','df-wrcard',null,'cursor:pointer;border-radius:12px;padding:22px 24px;margin-bottom:20px;background:linear-gradient(120deg,#14110D 0%,#241D12 100%);border:1px solid rgba(184,146,46,0.6);border-left:4px solid #B8922E;color:#F3EBDD;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap');
+  var left=dfWrEl('div','',null,'min-width:200px;flex:1;position:relative;z-index:1');
+  left.appendChild(dfWrEl('div','','NEW',"display:inline-block;font-family:'Plus Jakarta Sans',sans-serif;font-size:10px;font-weight:800;letter-spacing:1.5px;padding:4px 10px;border-radius:999px;background:rgba(126,184,164,0.2);color:#7EB8A4;margin-bottom:10px"));
+  left.appendChild(dfWrEl('div','','Your '+DF_WRAPPED_YEAR+' Wrapped',"font-family:'Plus Jakarta Sans',sans-serif;font-size:28px;font-weight:800;letter-spacing:-.02em;line-height:1.1;color:#E3B94A"));
+  left.appendChild(dfWrEl('div','','Your mistakes, milestones, study time and subjects.',"font-family:'Plus Jakarta Sans',sans-serif;font-size:13px;font-weight:500;margin-top:6px;color:#D9D0BE"));
+  var b=dfWrEl('button','','See it \u2192',"position:relative;z-index:1;font-family:'Plus Jakarta Sans',sans-serif;font-size:13px;font-weight:800;padding:11px 22px;border-radius:999px;border:0;background:#E3B94A;color:#14110D;cursor:pointer");
   c.appendChild(left);c.appendChild(b);
   c.onclick=function(){dfWrappedOpen();};
   return c;
