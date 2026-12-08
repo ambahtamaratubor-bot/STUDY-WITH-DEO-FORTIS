@@ -3870,7 +3870,7 @@ async function mountGlobalPaymentBanner(){
   if(!S.user){hide();return;}
   async function paint(){
     try{
-      if(!S.user||S.page!=='tutoring'){hide();return;}
+      if(!S.user||S.page!=='tutoring'||window._dfAssessActive||window._dfPaySuppressed){hide();return;}
       var today=dfPayToday();
       var rows=await dfPayLoadFor(S.user.id,false);
       var sm=dfPaySummary(rows,today);
@@ -3906,6 +3906,18 @@ async function mountGlobalPaymentBanner(){
   window._dfPayTimer=setInterval(function(){if(document.visibilityState!=='hidden')paint();},300000);
 }
 
+// While a test or assessment is open the payment banner is switched off completely, so it can never cover the Previous/Next controls or the question list.
+function dfPayBannerSuppress(on){
+  window._dfPaySuppressed=!!on;
+  try{
+    if(on){
+      if(window._dfPayTimer){clearInterval(window._dfPayTimer);window._dfPayTimer=null;}
+      var pe=window._dfPayBannerEl;if(pe){pe.style.display='none';pe.innerHTML='';}
+      adjustFixedBannerMargin();
+    }else{mountGlobalPaymentBanner();}
+  }catch(e){}
+}
+
 // STREAK RISK BANNER — global, fixed-position so it shows on every page/tab (not just the
 // tutoring dashboard), and warns before the streak breaks at local midnight.
 // ───────────── WHILE TAKING AN ASSESSMENT: hide the streak banner + "Ask Tutor", and force Evidence Mode off on "Final Assessment" exams ─────────────
@@ -3922,11 +3934,12 @@ function dfAssessUiSet(on,title){
   try{
     if(on){removeGlobalStreakBanner();dfAssessChatShow(false);}
     else{dfAssessChatShow(true);mountGlobalStreakBanner();}
+    dfPayBannerSuppress(on);
     adjustFixedBannerMargin();
   }catch(e){}
 }
 // Used by render(): a fresh page render means the assessment screen is gone, so clear the flags without re-mounting anything.
-function dfAssessUiReset(){window._dfAssessActive=false;window._dfEvForceOff=false;dfAssessChatShow(true);}
+function dfAssessUiReset(){window._dfAssessActive=false;window._dfEvForceOff=false;window._dfPaySuppressed=false;dfAssessChatShow(true);}
 function removeGlobalStreakBanner(){
   var b=document.getElementById('df-streak-banner');
   if(b)b.remove();
@@ -4378,6 +4391,7 @@ inner.append(tabBar,content);
 const TABS=[['tests','Assigned Tests'],['tasks','Tasks'],['results','My Results'],['assessments','Assessments']];
 
 function enterFullscreen(){
+  dfPayBannerSuppress(true);
   nav.style.display='none';
   heroHost.style.display='none';
   wingHeader.style.display='none';
@@ -5512,7 +5526,29 @@ var DF_NB_SVG={
       '#nb-calc .pad button.op{background:#dce6f0;}#nb-calc .pad button.mm{background:#d5dde6;font-size:13px;}#nb-calc .pad button.eq{background:#0b4a7c;color:#fff;grid-row:span 2;height:auto;}',
       '#nb-calc .pad button:active{filter:brightness(.88);}',
       /* narrow screens (iPad portrait / phones) */
-      '@media (max-width:760px){.nb-root{grid-template-columns:3.6em minmax(0,1fr);}.nb-sitem .dot{display:none;}.nb-sitem .n{padding-right:0;}.nb-tool .lb{display:none;}.nb-foot .nb-end .lb{display:inline;}.nb-head{padding:.4em .6em;gap:.3em .8em;}.nb-main{padding:1.2em 1em 3em;}}',
+      '@media (max-width:760px){.nb-root{grid-template-columns:4.4em minmax(0,1fr);}.nb-sitem{height:1.9em;}.nb-sitem .dot{width:1.4em;}.nb-sitem .n{padding-right:.2em;}.nb-tool .lb{display:none;}.nb-foot .nb-end .lb,.nb-foot .nb-qbtn .lb{display:inline;}.nb-foot{flex-wrap:wrap;gap:.4em .7em;}.nb-head{padding:.4em .6em;gap:.3em .8em;}.nb-main{padding:1.2em 1em 3em;}.nb-ov{padding:1em .8em 2em;}.nb-tiles{grid-template-columns:repeat(auto-fill,minmax(3.9em,1fr));}}',
+      /* answered / skipped markers in the left strip (visible on phones too) */
+      '.nb-sitem .dot{color:#17734f;font-weight:700;}.nb-sitem.cur .dot{color:#fff;}',
+      '.nb-sitem.ans .n{font-weight:700;}.nb-sitem.un .n{color:#c0392b;font-weight:700;}',
+      /* question list / end-of-block answer chart */
+      '.nb-ov{grid-column:2;grid-row:2;z-index:6;background:var(--card);color:var(--text);overflow:auto;-webkit-overflow-scrolling:touch;padding:1.3em 1.6em 2em;box-sizing:border-box;}',
+      '.nb-ov h2{margin:0 0 .3em;font-size:1.3em;font-weight:700;color:var(--gold);}',
+      '.nb-ov .sub{font-size:.92em;color:var(--muted);margin-bottom:.8em;line-height:1.45;max-width:40em;}',
+      '.nb-leg{display:flex;flex-wrap:wrap;gap:.4em 1.2em;font-size:.84em;margin-bottom:1em;color:var(--muted);align-items:center;}',
+      '.nb-leg i{display:inline-block;width:1.05em;height:1.05em;border-radius:.2em;vertical-align:-.2em;margin-right:.35em;border:2px solid #aab3c2;box-sizing:border-box;}',
+      '.nb-leg i.a{background:#0b4a7c;border-color:#0b4a7c;}.nb-leg i.u{border-color:#c0392b;background:rgba(192,57,43,.12);}',
+      '.nb-leg svg{width:1em;height:1em;vertical-align:-.15em;margin-right:.3em;}',
+      '.nb-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(4.8em,1fr));gap:.55em;}',
+      '.nb-tile{position:relative;border:2px solid #aab3c2;border-radius:.4em;background:var(--card);color:var(--text);min-height:3.1em;padding:.25em .1em;cursor:pointer;font:inherit;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.2;}',
+      '.nb-tile b{font-size:1.05em;}.nb-tile span{font-size:.9em;}',
+      '.nb-tile.ans{background:#0b4a7c;border-color:#0b4a7c;color:#fff;}',
+      '.nb-ov.rv .nb-tile:not(.ans){border-color:#c0392b;background:rgba(192,57,43,.1);}',
+      '.nb-tile.cur{outline:3px solid #f39c12;outline-offset:1px;}',
+      '.nb-tile .fl{position:absolute;top:-.4em;right:-.25em;width:1.15em;height:1.15em;}.nb-tile .fl svg{width:100%;height:100%;}',
+      '.nb-ovbar{display:flex;flex-wrap:wrap;gap:.7em;margin-top:1.3em;}',
+      '.nb-btn{background:linear-gradient(#2d78b4,#0b4a7c);border:1px solid #083a63;color:#fff;font:inherit;padding:.6em 1.4em;border-radius:.3em;cursor:pointer;}',
+      '.nb-btn.sec{background:var(--card);color:var(--gold);border-color:var(--gold);}',
+      '.nb-ovwarn{margin-top:.9em;font-size:.84em;color:var(--dim);}',
       /* while an assessment is open, hide the floating Mail and Notes buttons so they never cover the question list or the bottom bar (the Notes tool in the exam header still works) */
       'body:has(.nb-root) #df-mail-btn,body:has(.nb-root) #session-notepad-btn,body:has(.nb-root) #df-notepad-callout{display:none!important;}',
       /* exam tutorial coach card and the spotlight on the control being explained */
@@ -5651,16 +5687,65 @@ function dfNbmeBuild(o){
   var onResize=function(){if(!root.isConnected){window.removeEventListener('resize',onResize);return;}fitScale();};
   window.addEventListener('resize',onResize);
 
+  // ---- question list (tap a number to jump) and end-of-block answer chart ----
+  var visited={},ov=null;
+  function closeOv(){if(ov){ov.remove();ov=null;}}
+  function openOv(review){
+    closeOv();
+    var nAns=0,nFlag=0;
+    o.items.forEach(function(q){if(o.isAnswered(q))nAns++;if(o.isFlagged(q))nFlag++;});
+    var unans=N-nAns;
+    ov=div({cls:'nb-ov'+(review?' rv':'')},[]);
+    ov.append(h('h2',{},[review?'Review your answers':'All questions']));
+    ov.append(h('div',{cls:'sub'},[review
+      ?((unans>0?unans+' of '+N+' unanswered. ':'All '+N+' questions answered. ')+'Tap any number to go back to that question, or proceed to submit.')
+      :'Tap any number to go straight to that question.']));
+    var leg=div({cls:'nb-leg'},[]);
+    var l1=h('span',{},[]);l1.append(h('i',{cls:'a'},[]),'Answered ('+nAns+')');
+    var l2=h('span',{},[]);l2.append(h('i',{cls:'u'},[]),'Unanswered ('+unans+')');
+    var l3=h('span',{},[]);var l3i=h('span',{},[]);l3i.innerHTML=DF_NB_SVG.flag;l3.append(l3i,'Marked ('+nFlag+')');
+    leg.append(l1,l2,l3);ov.append(leg);
+    var tiles=div({cls:'nb-tiles'},[]);
+    o.items.forEach(function(q,i){
+      var ans=!!o.isAnswered(q);
+      var t=h('button',{type:'button',cls:'nb-tile'+(ans?' ans':'')+(i===cur?' cur':'')},[]);
+      var letter=ans?(o.getAnswer?(o.getAnswer(q)||'\u2713'):'\u2713'):'\u2014';
+      t.append(h('b',{},[String(i+1)]),h('span',{},[letter]));
+      if(o.isFlagged(q)){var f=h('span',{cls:'fl'},[]);f.innerHTML=DF_NB_SVG.flag;t.append(f);}
+      t.addEventListener('click',function(){closeOv();o.onJump(i);});
+      tiles.append(t);
+    });
+    ov.append(tiles);
+    var bar=div({cls:'nb-ovbar'},[]);
+    if(review){
+      var back=h('button',{type:'button',cls:'nb-btn sec'},['Back to questions']);
+      back.addEventListener('click',closeOv);
+      var go=h('button',{type:'button',cls:'nb-btn'},[o.submitLabel||'Proceed to Submit']);
+      go.addEventListener('click',function(){closeOv();o.onEnd();});
+      bar.append(back,go);
+      ov.append(bar,h('div',{cls:'nb-ovwarn'},['Once you submit you cannot return to this block.']));
+    }else{
+      var cl=h('button',{type:'button',cls:'nb-btn sec'},['Close']);
+      cl.addEventListener('click',closeOv);
+      bar.append(cl);ov.append(bar);
+    }
+    root.append(ov);
+    try{ov.scrollTop=0;}catch(e){}
+  }
+
   // ---- left strip ----
   var strip=div({cls:'nb-strip'},[]);var sItems=[];
   o.items.forEach(function(q,i){
     var it=div({cls:'nb-sitem'},[]);var dot=h('span',{cls:'dot'},[]);var n=h('span',{cls:'n'},[String(i+1)]);
-    it.append(dot,n);it.addEventListener('click',function(){o.onJump(i);});
+    it.append(dot,n);it.addEventListener('click',function(){closeOv();o.onJump(i);});
     strip.append(it);sItems.push({el:it,dot:dot,q:q});
   });
   function paintStrip(){
     sItems.forEach(function(s,i){
       s.el.classList.toggle('cur',i===cur);
+      var an=!!o.isAnswered(s.q);
+      s.el.classList.toggle('ans',an);
+      s.el.classList.toggle('un',!!visited[i]&&!an&&i!==cur);
       var fl=!!o.isFlagged(s.q);
       if(fl)s.dot.innerHTML=DF_NB_SVG.flag;
       else s.dot.textContent=o.isAnswered(s.q)?'•':'';
@@ -5671,6 +5756,7 @@ function dfNbmeBuild(o){
   var itemLine=h('div',{},['Item: 1 of '+N]);
   var blockLine=h('div',{},[o.blockLabel||('Block: '+o.blockNo+' of '+o.blockTotal)]);
   var itemBox=div({cls:'nb-itembox'},[itemLine,blockLine]);
+  itemBox.style.cursor='pointer';itemBox.title='Show all questions';itemBox.addEventListener('click',function(){openOv(false);});
   var markCb=h('input',{type:'checkbox'},[]);
   var flagIc=h('span',{},[]);flagIc.innerHTML=DF_NB_SVG.flag;
   var mark=h('label',{cls:'nb-mark'},[markCb,flagIc,h('span',{},['Mark'])]);
@@ -5708,8 +5794,10 @@ function dfNbmeBuild(o){
     var lb=tLock.querySelector('.lb');if(lb)lb.textContent='Locked';tLock.classList.add('nb-locked');
   });
   if(_nbLock.on)tLock.classList.add('nb-locked');
-  var tEnd=tool(DF_NB_SVG.stop,o.endLabel||'End Block',function(){o.onEnd();},'nb-end');
-  var foot=div({cls:'nb-foot'},[timebox,div({cls:'nb-sp'},[]),tLock,div({cls:'nb-sp'},[]),tEnd]);
+  var tEnd=tool(DF_NB_SVG.stop,o.endLabel||'End Block',function(){if(o.getAnswer)openOv(true);else o.onEnd();},'nb-end');
+  var GRID_SVG='<svg width="40" height="40" viewBox="0 0 40 40"><g fill="#cfe3f5" stroke="#ffffff" stroke-width="1.2"><rect x="4" y="4" width="9" height="9" rx="1.5"/><rect x="15.5" y="4" width="9" height="9" rx="1.5"/><rect x="27" y="4" width="9" height="9" rx="1.5"/><rect x="4" y="15.5" width="9" height="9" rx="1.5"/><rect x="15.5" y="15.5" width="9" height="9" rx="1.5"/><rect x="27" y="15.5" width="9" height="9" rx="1.5"/><rect x="4" y="27" width="9" height="9" rx="1.5"/><rect x="15.5" y="27" width="9" height="9" rx="1.5"/><rect x="27" y="27" width="9" height="9" rx="1.5"/></g></svg>';
+  var tQs=tool(GRID_SVG,'Questions',function(){openOv(false);},'nb-qbtn');
+  var foot=div({cls:'nb-foot'},[timebox,div({cls:'nb-sp'},[]),tQs,tLock,div({cls:'nb-sp'},[]),tEnd]);
 
   root.append(strip,head,main,foot);
   content.innerHTML='';content.append(root);
@@ -5728,6 +5816,7 @@ function dfNbmeBuild(o){
   var iv=setInterval(function(){if(!root.isConnected){clearInterval(iv);return;}tick();},1000);
 
   function setCurrent(i){
+    closeOv();visited[i]=true;
     cur=i;itemLine.textContent='Item: '+(i+1)+' of '+N;
     markCb.checked=!!o.isFlagged(o.items[i]);
     paintStrip();
@@ -5933,11 +6022,9 @@ function runAssessmentQuiz(a,assessment,questions,resumeState){
     onPrev:function(){if(current>0){current--;persist();updateQ();}},
     onNext:function(){if(current<questions.length-1){current++;persist();updateQ();}},
     onMark:function(){var mq=questions[current];flagged[mq.id]=!flagged[mq.id];persist();updateQ();},
-    onEnd:function(){
-      var un=questions.filter(function(qq){return !answers[qq.id];}).length;
-      if(!confirm((un>0?un+' unanswered question'+(un>1?'s':'')+'. ':'')+'End the exam and see your results? You cannot return to it once ended.'))return;
-      doSubmit();
-    },
+    onEnd:function(){doSubmit();}, // the answer chart shown by End Block is the confirmation step
+    getAnswer:function(q){return answers[q.id]||'';},
+    submitLabel:'Proceed to Submit',
     endLabel:'End Block',
     onExit:function(){clearTimer();exitFullscreen();renderTab();}
   });
@@ -6210,14 +6297,14 @@ function runBlockedAssessment(a,assessment,allQuestions,resumeState){
       onNext:function(){if(current<block.length-1){current++;persist();updateQ();}},
       onMark:function(){var mq=block[current];globalFlagged[mq.id]=!globalFlagged[mq.id];persist();updateQ();},
       onEnd:function(){confirmEndBlock();},
+      getAnswer:function(q){return globalAnswers[q.id]||'';},
+      submitLabel:blockIdx>=totalBlocks-1?'Proceed to Submit':'Submit Block '+(blockIdx+1)+' & Continue',
       endLabel:'End Block',
       onExit:function(){exitToWing();}
     });
 
     function confirmEndBlock(){
-      var unanswered=block.filter(function(q){return !globalAnswers[q.id];}).length;
-      var what=blockIdx>=totalBlocks-1?'End the exam?':'End Block '+(blockIdx+1)+'?';
-      if(!confirm((unanswered>0?unanswered+' unanswered question'+(unanswered>1?'s':'')+' in this block. ':'')+what+' You cannot return to it once ended.'))return;
+      // The review chart (opened by End Block) already showed the answers and unanswered count, and the student chose Proceed to Submit there.
       clearBlockTimer();
       endBlock();
     }
