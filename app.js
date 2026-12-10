@@ -19439,7 +19439,7 @@ async function dfRenderTutorEarnings(content){
   var review=(res[3]&&res[3].data)||[]; // classes where the tutor and student answers differ and nobody has resolved it yet
   var names=await dfNamesFor(earn.map(function(e){return e.student_id;}).concat(past.map(function(p){return p.student_id;})));
   var reqMap={};reqs.forEach(function(r){reqMap[r.id]=r;});
-  var open=earn.filter(function(e){return !e.request_id;});
+  var open=earn.filter(function(e){return !e.request_id&&e.source!=='legacy_paid';});
   var balance=open.reduce(function(a,e){return a+Number(e.amount||0);},0);
   wrap.innerHTML='';
 
@@ -19484,7 +19484,7 @@ async function dfRenderTutorEarnings(content){
     if(inCycle.length)notes.push('\u26a0 '+inCycle.length+' class'+(inCycle.length===1?'':'es')+' under review, not counted ('+inCycle.map(function(x){return dfFmtDay(x.class_date);}).join(', ')+')');
     var row=div({style:{display:'flex',justifyContent:'space-between',alignItems:'center',gap:'12px',flexWrap:'wrap',padding:'10px 0',borderTop:'1px solid var(--border)'}});
     row.append(div({},[h('div',{style:{fontSize:'13px',color:'var(--text)'}},[names[e.student_id]||'Student']),h('div',{style:{fontSize:'11px',color:'var(--muted)',marginTop:'2px'}},[dfFmtDay(e.cycle_start)+' – '+dfFmtDay(e.cycle_end)]),notes.length?h('div',{style:{fontSize:'11px',color:'var(--gold)',marginTop:'3px'}},[notes.join(' · ')]):null]),
-      div({style:{textAlign:'right'}},[h('div',{cls:'df-amt',style:{fontSize:'14px',color:'var(--text)'}},[dfNaira(e.amount)]),rq?dfReqBadge(rq.status):h('span',{style:{fontSize:'10px',color:'var(--muted)'}},['Available'])]));
+      div({style:{textAlign:'right'}},[h('div',{cls:'df-amt',style:{fontSize:'14px',color:'var(--text)'}},[dfNaira(e.amount)]),rq?dfReqBadge(rq.status):(e.source==='legacy_paid'?dfReqBadge('paid'):h('span',{style:{fontSize:'10px',color:'var(--muted)'}},['Available']))]));
     cyc.append(row);
   });
   wrap.append(cyc);
