@@ -11565,7 +11565,7 @@ if(dfXmasActive())page.append(dfXmasStrip());
 const tabs=div({style:{display:'none'}});
 const content=div({cls:'inner-md',style:{padding:'24px'}});
 let curTab='settings';
-const tabDefs=[['settings','⚙ Settings'],['users','Users'],['recalls','Recalls'],['flashcards','Flashcards'],['questions','Q-Bank'],['testimonials','Reviews'],['packages','Packages'],['bookings','Bookings'],['payouts','Payouts'],['feynman','Feynman'],['riddles','Riddles'],['team','Team'],['tutoring','Tutoring'],['training','Training']];
+const tabDefs=[['settings','⚙ Settings'],['users','Users'],['recalls','Recalls'],['flashcards','Flashcards'],['questions','Q-Bank'],['testimonials','Reviews'],['packages','Packages'],['bookings','Bookings'],['payouts','Payouts'],['earnings','My Earnings'],['feynman','Feynman'],['riddles','Riddles'],['team','Team'],['tutoring','Tutoring'],['training','Training']];
 // role-based tab filtering for team members
 let panelTeamRole=null;
 let panelIsSuperAdmin=false;
@@ -11602,10 +11602,11 @@ if(panelTeamRole&&!panelIsSuperAdmin){
   const workerTabs=['recalls','feynman','riddles','team'];
   const managerTabs=['settings','recalls','flashcards','questions','testimonials','packages','bookings','feynman','riddles','team'];
   const allowed=panelTeamRole==='manager'?managerTabs.slice():workerTabs.slice();
-  if(panelIsTutor)allowed.push('tutoring');
+  if(panelIsTutor){allowed.push('tutoring');allowed.push('earnings');}
   if(panelIsCoord)allowed.push('training');
   tabDefs.splice(0,tabDefs.length,...tabDefs.filter(([id])=>allowed.includes(id)));
 }
+if(panelIsSuperAdmin&&!panelIsTutor){var _ei=tabDefs.findIndex(function(t){return t[0]==='earnings';});if(_ei>-1)tabDefs.splice(_ei,1);}
 tabDefs.forEach(([id,label])=>{
 const tb=h('button',{cls:'tab-btn'+(id===curTab?' active':''),html:label});
 tb.onclick=()=>{curTab=id;loadTab(id);};
@@ -11627,7 +11628,7 @@ function setActiveTab(tabId){
   });
 }
 
-const tabIconMap={settings:ICONS.target,users:ICONS.layers,recalls:ICONS.pencil,flashcards:ICONS.book,questions:ICONS.question,testimonials:ICONS.star,packages:ICONS.zap,bookings:ICONS.mail,payouts:ICONS.chart,feynman:ICONS.brain};
+const tabIconMap={settings:ICONS.target,users:ICONS.layers,recalls:ICONS.pencil,flashcards:ICONS.book,questions:ICONS.question,testimonials:ICONS.star,packages:ICONS.zap,bookings:ICONS.mail,payouts:ICONS.chart,earnings:ICONS.chart,feynman:ICONS.brain};
 
 // Build sidebar
 const sidebar=div({cls:'df-admin-sidebar',style:{width:'220px',flexShrink:'0',background:'var(--card)',borderRight:'1px solid var(--border)',minHeight:'calc(100vh - 57px)',overflowY:'auto',position:'sticky',top:'57px',paddingTop:'8px'}});
@@ -15360,10 +15361,14 @@ await renderUnmatchedSelar(content);
 await renderPaymentsMaster(content);
 content.append(card);
 }
+if(tab==='earnings'){
+await dfRenderTutorEarnings(content);
+return;
+}
 if(tab==='payouts'){
 content.innerHTML='';
 if(!panelIsSuperAdmin){content.append(h('p',{style:{textAlign:'center',padding:'40px',color:'var(--dim)',fontFamily:'Inter,sans-serif'},html:'Payouts is restricted to super admins.'}));return;}
-content.append(h('h2',{style:{fontFamily:"'Plus Jakarta Sans',sans-serif",fontSize:'22px',marginBottom:'8px'},html:'Tutor Payouts'}),h('p',{cls:'muted',style:{fontSize:'13px',marginBottom:'20px'},html:'Put a tutor on payroll, attach students to them with what each is owed in ₦, and mark payments as made.'}));
+content.append(h('h2',{style:{fontFamily:"'Plus Jakarta Sans',sans-serif",fontSize:'22px',marginBottom:'8px'},html:'Tutor Payouts'}),h('p',{cls:'muted',style:{fontSize:'13px',marginBottom:'20px'},html:'Tutors now request their payouts. Review requests below.'}));
 
 var payoutsListWrap=div({},[]);
 var payToolbar=div({style:{display:'flex',justifyContent:'space-between',alignItems:'center',gap:'12px',flexWrap:'wrap',marginBottom:'14px'}},[h('span',{style:{fontSize:'12px',color:'var(--muted)'}},['Each tutor\u2019s account number shows beside what you owe them.']),btn('\u2709 Email tutors','btn-outline',async function(){var ts=await dfFetchTutors();dfEmailModal({title:'Email tutors',pick:true,recipients:ts});},{style:{fontSize:'11px',padding:'8px 16px'}})]);
@@ -15607,7 +15612,13 @@ async function renderPayoutsBody(){
   });
   await dfRenderStaffPayouts(payoutsListWrap,bankMap);
 }
-await renderPayoutsBody();
+// The 12th-of-the-month tutor payroll is switched off: payouts are now requested by tutors.
+payoutsListWrap.innerHTML='';
+var reqWrap=div({},[]);payoutsListWrap.append(reqWrap);
+await dfRenderPayoutRequestsAdmin(reqWrap);
+await dfRenderLegacyPayrollHistory(payoutsListWrap);
+var _bm=await dfFetchBankMap();
+await dfRenderStaffPayouts(payoutsListWrap,_bm);
 }
 if(tab==='feynman'){
 content.innerHTML='';
@@ -19364,6 +19375,295 @@ document.onvisibilitychange=function(){if(document.visibilityState==='visible')d
 window.onpageshow=function(){dfOnForeground();};
 window.ononline=function(){dfOnForeground();};
 setInterval(function(){if(document.visibilityState==='visible'&&S.user)dfRefreshEvidence();},120000);
+
+// ───────────────────────────── PAYOUT REQUESTS (request-based payouts) ─────────────────────────────
+// Replaces the 12th-of-the-month tutor payroll. Tutors request completed cycles; the super admin reviews,
+// approves (Processing), rejects (reason + proof) or marks Paid with a receipt. All status changes and
+// their emails run through the payout-actions Edge Function so they cannot drift apart.
+function dfPayoutStyles(){
+  if(document.getElementById('df-payout-style'))return;
+  var st=document.createElement('style');st.id='df-payout-style';
+  st.textContent=".df-amt{font-family:'Playfair Display','Inter',Georgia,serif;font-variant-numeric:lining-nums tabular-nums;font-feature-settings:'lnum' 1,'tnum' 1;letter-spacing:.2px;font-weight:500}"+
+  ".df-eyebrow{font-family:Inter,sans-serif;font-size:10px;letter-spacing:2px;text-transform:uppercase;font-weight:600}"+
+  ".df-pay h2,.df-pay h3{font-family:'Playfair Display',Georgia,serif;font-weight:600;letter-spacing:.2px}";
+  document.head.appendChild(st);
+}
+async function dfPayoutFn(body){
+  var s=await sb.auth.getSession();
+  var tok=s&&s.data&&s.data.session&&s.data.session.access_token;
+  if(!tok)return{ok:false,error:'Please sign in again.'};
+  try{
+    var res=await fetch(SURL+'/functions/v1/payout-actions',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+tok,'apikey':SKEY},body:JSON.stringify(body)});
+    var j=await res.json().catch(function(){return{};});
+    if(!res.ok||j.error)return{ok:false,error:j.error||('Request failed ('+res.status+')')};
+    return j;
+  }catch(e){return{ok:false,error:String(e&&e.message||e)};}
+}
+function dfFmtDay(d){if(!d)return '';var x=new Date(String(d).slice(0,10)+'T00:00:00');return isNaN(x)?String(d):x.toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'});}
+function dfReqBadge(status){
+  var map={requested:['Requested','#d4af37'],processing:['Processing','#4aa3ff'],paid:['Paid','#3ecf8e'],rejected:['Rejected','#ff6b6b']};
+  var m=map[status]||[status,'var(--muted)'];
+  return h('span',{style:{display:'inline-block',fontSize:'10px',fontWeight:'700',letterSpacing:'1px',textTransform:'uppercase',padding:'3px 9px',borderRadius:'10px',border:'1px solid '+m[1],color:m[1]}},[m[0]]);
+}
+function dfProofLines(proof){
+  var out=[];
+  (function walk(x){
+    if(x==null)return;
+    if(typeof x==='string'){if(x.trim())out.push(x);return;}
+    if(Array.isArray(x)){x.forEach(walk);return;}
+    if(typeof x==='object'){
+      if(x.date&&x.status){out.push(dfFmtDay(x.date)+' · '+(x.student?x.student+' · ':'')+x.status+(x.taught_by?' · taught by '+x.taught_by:'')+(x.approval?' · approval: '+x.approval:''));return;}
+      Object.keys(x).forEach(function(k){var v=x[k];if(typeof v==='string'||typeof v==='number')out.push(k+': '+v);else walk(v);});
+    }
+  })(proof);
+  return out;
+}
+
+// ---- Tutor screen: My Earnings ----
+async function dfRenderTutorEarnings(content){
+  dfPayoutStyles();
+  content.innerHTML='';
+  content.append(h('h2',{style:{fontFamily:"'Playfair Display',Georgia,serif",fontWeight:'600',fontSize:'26px',marginBottom:'8px'}},['My Earnings']),h('p',{cls:'muted',style:{fontSize:'13px',marginBottom:'20px',lineHeight:'1.7'}},['Each completed student cycle shows what you earned. Request your payout whenever you want; cycles you do not request carry forward.']));
+  var wrap=div({cls:'df-pay'},[skelCard([['40%'],['70%'],['50%']])]);content.append(wrap);
+  var uid=S.user.id;
+  var res=await Promise.all([
+    sb.from('tutor_cycle_earnings').select('*').eq('tutor_id',uid).order('cycle_end',{ascending:false}),
+    sb.from('payout_requests').select('*').eq('tutor_id',uid).order('requested_at',{ascending:false}),
+    sb.from('tutor_payouts').select('*').eq('tutor_id',uid).eq('status','paid').order('paid_at',{ascending:false}),
+    sb.rpc('my_class_check_attention'),
+    sb.rpc('my_payout_blockers')
+  ]);
+  var earn=res[0].data||[],reqs=res[1].data||[],past=res[2].data||[];
+  var blk=(res[4]&&res[4].data)||{unmarked:[],under_review:[],blocked:false};
+  var unmarkedList=blk.unmarked||[];
+  var review=(res[3]&&res[3].data)||[]; // classes where the tutor and student answers differ and nobody has resolved it yet
+  var names=await dfNamesFor(earn.map(function(e){return e.student_id;}).concat(past.map(function(p){return p.student_id;})));
+  var reqMap={};reqs.forEach(function(r){reqMap[r.id]=r;});
+  var open=earn.filter(function(e){return !e.request_id;});
+  var balance=open.reduce(function(a,e){return a+Number(e.amount||0);},0);
+  wrap.innerHTML='';
+
+  var balCard=div({cls:'card',style:{padding:'20px',marginBottom:'18px',borderLeft:'4px solid #B8922E'}});
+  balCard.append(h('div',{style:{fontSize:'11px',letterSpacing:'2px',textTransform:'uppercase',color:'var(--muted)'}},['Available balance']),h('div',{cls:'df-amt',style:{fontSize:'40px',fontWeight:'600',color:'var(--gold)',margin:'8px 0 6px',lineHeight:'1.1'}},[dfNaira(balance)]),h('div',{style:{fontSize:'12px',color:'var(--muted)',marginBottom:'14px'}},[open.length+' completed cycle'+(open.length===1?'':'s')+' ready to request']));
+  var msg=h('div',{style:{fontSize:'12px',marginTop:'10px',display:'none'}});
+  var reqBtn=btn('Request payout','btn-gold',async function(){
+    if(!open.length||balance<=0)return;
+    if(!confirm('Request '+dfNaira(balance)+' for '+open.length+' completed cycle'+(open.length===1?'':'s')+'?'))return;
+    reqBtn.disabled=true;reqBtn.textContent='Requesting…';
+    var r=await dfPayoutFn({action:'request'});
+    if(!r.ok){reqBtn.disabled=false;reqBtn.textContent='Request payout';msg.style.display='block';msg.style.color='#ff6b6b';msg.textContent=r.error||'Could not request.';return;}
+    dfRenderTutorEarnings(content);
+  });
+  var isBlocked=!!blk.blocked;
+  if(!open.length||balance<=0||isBlocked){reqBtn.disabled=true;reqBtn.style.opacity='0.5';}
+  balCard.append(reqBtn,msg);
+  if(isBlocked){
+    var why=div({style:{marginTop:'12px',padding:'10px 12px',borderLeft:'3px solid #e08a3c',background:'rgba(224,138,60,0.08)',fontSize:'12px',lineHeight:'1.7',color:'var(--muted)'}});
+    why.append(h('b',{style:{color:'var(--text)'}},['You cannot request a payout yet.']));
+    if(unmarkedList.length){why.append(h('div',{},['Unmarked classes (mark them as attended, missed or rescheduled):']));unmarkedList.forEach(function(u){why.append(h('div',{style:{color:'var(--text)'}},['\u2022 '+dfFmtDay(u.date)+' \u00b7 '+u.student]));});}
+    if((blk.under_review||[]).length){why.append(h('div',{},['Classes under review (resolve the mismatch with the student and your manager):']));blk.under_review.forEach(function(u){why.append(h('div',{style:{color:'var(--text)'}},['\u2022 '+dfFmtDay(u.date)+' \u00b7 '+u.student]));});}
+    balCard.append(why);
+  }
+  wrap.append(balCard);
+
+  if(review.length){
+    var rv=div({cls:'card',style:{padding:'16px',marginBottom:'18px',borderLeft:'4px solid #e08a3c'}});
+    rv.append(h('div',{cls:'df-eyebrow',style:{color:'#e08a3c',marginBottom:'6px'}},['Under review \u00b7 not counted']),h('p',{style:{fontSize:'12px',color:'var(--muted)',lineHeight:'1.7',margin:'0 0 8px'}},['You and the student gave different answers for these classes. They are not counted in your earnings until a manager resolves them. Please check with the student.']));
+    review.forEach(function(x){rv.append(h('div',{style:{fontSize:'12px',color:'var(--text)',padding:'4px 0',borderTop:'1px solid var(--border)'}},[dfFmtDay(x.class_date)+' \u00b7 '+x.student_name+' \u00b7 you marked '+x.tutor_mark+', student answered '+x.student_answer]));});
+    wrap.append(rv);
+  }
+  var cyc=div({cls:'card',style:{padding:'16px',marginBottom:'18px'}});
+  cyc.append(h('h3',{style:{fontSize:'17px',margin:'0 0 10px'}},['Completed cycles']));
+  if(!earn.length)cyc.append(h('p',{style:{fontSize:'12px',color:'var(--dim)'}},['No completed cycles yet. They appear here as each student cycle finishes.']));
+  earn.forEach(function(e){
+    var rq=e.request_id?reqMap[e.request_id]:null;
+    var notes=[];
+    if(e.cover_out_count)notes.push(e.cover_out_count+' class'+(e.cover_out_count===1?'':'es')+' covered by a stand-in (−'+dfNaira(13000*e.cover_out_count)+')');
+    if(e.cover_in_count)notes.push('you covered '+e.cover_in_count+' class'+(e.cover_in_count===1?'':'es')+' (+'+dfNaira(13000*e.cover_in_count)+')');
+    var inCycle=review.filter(function(x){return x.student_name===(names[e.student_id]||'')&&String(x.class_date).slice(0,10)>=String(e.cycle_start).slice(0,10)&&String(x.class_date).slice(0,10)<=String(e.cycle_end).slice(0,10);});
+    if(inCycle.length)notes.push('\u26a0 '+inCycle.length+' class'+(inCycle.length===1?'':'es')+' under review, not counted ('+inCycle.map(function(x){return dfFmtDay(x.class_date);}).join(', ')+')');
+    var row=div({style:{display:'flex',justifyContent:'space-between',alignItems:'center',gap:'12px',flexWrap:'wrap',padding:'10px 0',borderTop:'1px solid var(--border)'}});
+    row.append(div({},[h('div',{style:{fontSize:'13px',color:'var(--text)'}},[names[e.student_id]||'Student']),h('div',{style:{fontSize:'11px',color:'var(--muted)',marginTop:'2px'}},[dfFmtDay(e.cycle_start)+' – '+dfFmtDay(e.cycle_end)]),notes.length?h('div',{style:{fontSize:'11px',color:'var(--gold)',marginTop:'3px'}},[notes.join(' · ')]):null]),
+      div({style:{textAlign:'right'}},[h('div',{cls:'df-amt',style:{fontSize:'14px',color:'var(--text)'}},[dfNaira(e.amount)]),rq?dfReqBadge(rq.status):h('span',{style:{fontSize:'10px',color:'var(--muted)'}},['Available'])]));
+    cyc.append(row);
+  });
+  wrap.append(cyc);
+
+  var hist=div({cls:'card',style:{padding:'16px',marginBottom:'18px'}});
+  hist.append(h('h3',{style:{fontSize:'17px',margin:'0 0 10px'}},['Payout requests']));
+  if(!reqs.length)hist.append(h('p',{style:{fontSize:'12px',color:'var(--dim)'}},['No requests yet.']));
+  reqs.forEach(function(r){
+    var row=div({style:{padding:'12px 0',borderTop:'1px solid var(--border)'}});
+    row.append(div({style:{display:'flex',justifyContent:'space-between',alignItems:'center',gap:'10px',flexWrap:'wrap'}},[div({},[h('div',{cls:'df-amt',style:{fontSize:'14px'}},[dfNaira(r.total_amount)]),h('div',{style:{fontSize:'11px',color:'var(--muted)',marginTop:'2px'}},['Requested '+dfFmtDay(r.requested_at)+(r.paid_at?' · Paid '+dfFmtDay(r.paid_at):'')]),dfReqBadge(r.status)])]));
+    if(r.status==='processing')row.append(h('div',{style:{fontSize:'12px',color:'var(--muted)',marginTop:'6px'}},['Approved. Payment is processing and takes 1–2 business days.']));
+    if(r.status==='rejected'){
+      row.append(h('div',{style:{fontSize:'12px',color:'#ff6b6b',marginTop:'6px'}},['Reason: '+(r.reject_reason||'')]));
+      var pl=dfProofLines(r.reject_proof);
+      if(pl.length){var pb=div({style:{background:'rgba(184,146,46,0.08)',borderLeft:'3px solid #B8922E',padding:'8px 12px',marginTop:'6px',fontSize:'12px',lineHeight:'1.7',color:'var(--muted)'}},[h('b',{style:{color:'var(--text)'}},['Proof'])]);pl.slice(0,60).forEach(function(l){pb.append(h('div',{},[l]));});row.append(pb);}
+      row.append(h('div',{style:{fontSize:'11px',color:'var(--muted)',marginTop:'6px'}},['Your cycles were released. You can request them again.']));
+    }
+    if(r.status==='paid'&&r.receipt_url)row.append(h('a',{href:r.receipt_url,target:'_blank',rel:'noopener',style:{fontSize:'12px',color:'var(--gold)',display:'inline-block',marginTop:'6px'}},['View receipt']));
+    hist.append(row);
+  });
+  wrap.append(hist);
+
+  var old=div({cls:'card',style:{padding:'16px'}});
+  old.append(h('h3',{style:{fontSize:'17px',margin:'0 0 10px'}},['Earlier payments']));
+  if(!past.length)old.append(h('p',{style:{fontSize:'12px',color:'var(--dim)'}},['No earlier payments.']));
+  past.forEach(function(p){
+    var cyc2=p.cycle_start?dfFmtDay(p.cycle_start)+' – '+dfFmtDay(p.cycle_end):'No cycle dates';
+    var row=div({style:{display:'flex',justifyContent:'space-between',alignItems:'center',gap:'12px',flexWrap:'wrap',padding:'9px 0',borderTop:'1px solid var(--border)'}});
+    row.append(div({},[h('div',{style:{fontSize:'13px'}},[names[p.student_id]||'Student']),h('div',{style:{fontSize:'11px',color:'var(--muted)',marginTop:'2px'}},[cyc2+' · paid '+dfFmtDay(p.paid_at)])]),div({style:{textAlign:'right'}},[h('div',{cls:'df-amt',style:{fontSize:'13px'}},[dfNaira(p.amount_naira)]),p.receipt_url?h('a',{href:p.receipt_url,target:'_blank',rel:'noopener',style:{fontSize:'11px',color:'var(--gold)'}},['Receipt']):null]));
+    old.append(row);
+  });
+  wrap.append(old);
+}
+
+// ---- Super admin screen: payout requests ----
+async function dfRenderPayoutRequestsAdmin(container){
+  dfPayoutStyles();container.classList.add('df-pay');
+  container.innerHTML='';
+  container.append(skelCard([['40%'],['70%'],['50%']]));
+  var rr=await sb.from('payout_requests').select('*').order('requested_at',{ascending:false});
+  var reqs=rr.data||[];
+  var names=await dfNamesFor(reqs.map(function(r){return r.tutor_id;}));
+  var bankMap=await dfFetchBankMap();
+  container.innerHTML='';
+  function refresh(){dfRenderPayoutRequestsAdmin(container);}
+  function section(title,list,emptyText,open){
+    var box=div({cls:'card',style:{padding:'16px',marginBottom:'16px'}});
+    box.append(h('h3',{style:{fontSize:'17px',margin:'0 0 10px'}},[title+' ('+list.length+')']));
+    if(!list.length)box.append(h('p',{style:{fontSize:'12px',color:'var(--dim)'}},[emptyText]));
+    list.forEach(function(r){box.append(buildReqRow(r));});
+    return box;
+  }
+  function buildReqRow(r){
+    var row=div({style:{padding:'12px 0',borderTop:'1px solid var(--border)'}});
+    var head=div({style:{display:'flex',justifyContent:'space-between',alignItems:'center',gap:'10px',flexWrap:'wrap'}});
+    head.append(div({},[h('div',{style:{fontSize:'14px',color:'var(--text)'}},[names[r.tutor_id]||'Tutor']),h('div',{style:{fontSize:'11px',color:'var(--muted)',marginTop:'2px'}},['Requested '+dfFmtDay(r.requested_at)])]),div({style:{textAlign:'right'}},[h('div',{cls:'df-amt',style:{fontSize:'15px'}},[dfNaira(r.total_amount)]),dfReqBadge(r.status)]));
+    row.append(head);
+    var detail=div({style:{display:'none',marginTop:'10px'}});
+    var breakdown=null;
+    async function loadBreakdown(){
+      if(breakdown)return breakdown;
+      var b=await sb.rpc('payout_request_breakdown',{p_id:r.id});
+      if(b.error){detail.append(h('div',{style:{color:'#ff6b6b',fontSize:'12px'}},['Could not load breakdown: '+b.error.message]));return [];}
+      breakdown=b.data||[];return breakdown;
+    }
+    function renderBreakdown(rows){
+      detail.querySelectorAll('.df-bd').forEach(function(n){n.remove();});
+      var bd=div({cls:'df-bd'});
+      rows.forEach(function(c){
+        var cc=div({style:{border:'1px solid var(--border)',borderRadius:'8px',padding:'10px 12px',marginBottom:'10px'}});
+        cc.append(div({style:{display:'flex',justifyContent:'space-between',gap:'10px',flexWrap:'wrap',marginBottom:'6px'}},[h('b',{style:{fontSize:'13px'}},[(c.student||'Student')+' · '+dfFmtDay(c.cycle_start)+' – '+dfFmtDay(c.cycle_end)]),h('span',{cls:'df-amt',style:{fontSize:'13px'}},[dfNaira(c.amount)+'  (base '+dfNaira(c.base)+(c.cover_out?' − '+c.cover_out+' cover':'')+(c.cover_in?' + '+c.cover_in+' cover':'')+')'])]));
+        var tb=h('table',{style:{width:'100%',fontSize:'11px',borderCollapse:'collapse'}});
+        tb.append(h('tr',{style:{color:'var(--muted)',textAlign:'left'}},[h('th',{},['Date']),h('th',{},['Assigned tutor']),h('th',{},['Taught by']),h('th',{},['Status']),h('th',{},['Approval / reschedule'])]));
+        (c.classes||[]).forEach(function(k){
+          tb.append(h('tr',{style:{color:k.is_cover?'var(--gold)':'var(--text)'}},[h('td',{},[dfFmtDay(k.date)]),h('td',{},[k.assigned_tutor||'']),h('td',{},[(k.taught_by||'')+(k.is_cover?' (stand-in)':'')]),h('td',{style:k.under_review?{color:'#e08a3c',fontWeight:'700'}:{}},[k.status+(k.under_review?' \u00b7 UNDER REVIEW (mismatch, not counted)':'')]),h('td',{},[(k.approval||'')+(k.rescheduled_to?' → '+dfFmtDay(k.rescheduled_to):'')])]));
+        });
+        cc.append(tb);bd.append(cc);
+      });
+      detail.insertBefore(bd,detail.firstChild);
+    }
+    var bankSlot=div({},[dfBankLine(bankMap[r.tutor_id])]);
+    var msg=h('div',{style:{fontSize:'12px',marginTop:'8px',display:'none'}});
+    function say(t,bad){msg.style.display='block';msg.style.color=bad?'#ff6b6b':'#3ecf8e';msg.textContent=t;}
+    var actions=div({style:{display:'flex',gap:'8px',flexWrap:'wrap',marginTop:'8px'}});
+    if(r.status==='requested'){
+      var approveBtn=btn('Approve','btn-gold',async function(){
+        if(!confirm('Approve '+dfNaira(r.total_amount)+' for '+(names[r.tutor_id]||'this tutor')+'? They will be emailed that payment is processing.'))return;
+        approveBtn.disabled=true;var x=await dfPayoutFn({action:'approve',id:r.id});
+        if(!x.ok){approveBtn.disabled=false;say(x.error,true);return;}
+        if(x.email&&!x.email.ok)alert('Approved, but the email failed: '+x.email.error);
+        refresh();
+      });
+      var rejForm=div({style:{display:'none',marginTop:'10px'}});
+      var reasonTa=h('textarea',{placeholder:'Reason for rejection (required)',style:{width:'100%',minHeight:'60px',marginBottom:'6px'}});
+      var proofTa=h('textarea',{placeholder:'Proof (required): the class dates and attendance or change records behind your decision',style:{width:'100%',minHeight:'70px',marginBottom:'6px'}});
+      var attach=h('input',{type:'checkbox',checked:true,id:'att-'+r.id});
+      var rejGo=btn('Send rejection','btn-outline',async function(){
+        if(!reasonTa.value.trim()){say('A reason is required.',true);return;}
+        if(!proofTa.value.trim()){say('Proof is required. Describe the classes or records behind your decision.',true);return;}
+        if(!confirm('Reject this request? The tutor is emailed the reason and proof, and their cycles are released.'))return;
+        rejGo.disabled=true;
+        var proof={note:proofTa.value.trim()};
+        if(attach.checked){var bd=await loadBreakdown();proof.records=[];(bd||[]).forEach(function(c){(c.classes||[]).forEach(function(k){proof.records.push({date:k.date,student:c.student,status:k.status,taught_by:k.taught_by,approval:k.approval});});});}
+        var x=await dfPayoutFn({action:'reject',id:r.id,reason:reasonTa.value.trim(),proof:proof});
+        if(!x.ok){rejGo.disabled=false;say(x.error,true);return;}
+        if(x.email&&!x.email.ok)alert('Rejected, but the email failed: '+x.email.error);
+        refresh();
+      });
+      rejForm.append(reasonTa,proofTa,div({style:{fontSize:'12px',color:'var(--muted)',marginBottom:'8px'}},[attach,' Attach the class records for these cycles as proof']),rejGo);
+      var rejectBtn=btn('Reject','btn-outline',function(){rejForm.style.display=rejForm.style.display==='none'?'block':'none';});
+      actions.append(approveBtn,rejectBtn);detail.append(actions,rejForm);
+    }else if(r.status==='processing'){
+      var fileInp=h('input',{type:'file',accept:'image/*,.pdf'});
+      var paidBtn=btn('Mark as paid','btn-gold',async function(){
+        var f=fileInp.files&&fileInp.files[0];
+        if(!f){say('Upload the receipt first.',true);return;}
+        paidBtn.disabled=true;say('Uploading receipt…',false);
+        var ext=(f.name.split('.').pop()||'file').toLowerCase();var path='req-'+r.id+'-'+Date.now()+'.'+ext;
+        var up=await sb.storage.from('payout-receipts').upload(path,f,{contentType:f.type||undefined});
+        if(up.error){paidBtn.disabled=false;say('Receipt upload failed: '+up.error.message,true);return;}
+        var url=sb.storage.from('payout-receipts').getPublicUrl(path).data.publicUrl;
+        var x=await dfPayoutFn({action:'mark_paid',id:r.id,receipt_url:url});
+        if(!x.ok){paidBtn.disabled=false;say(x.error,true);return;}
+        if(x.email&&!x.email.ok)alert('Marked paid, but the email failed: '+x.email.error);
+        refresh();
+      });
+      actions.append(fileInp,paidBtn);detail.append(actions);
+    }else if(r.status==='rejected'){
+      detail.append(h('div',{style:{fontSize:'12px',color:'#ff6b6b'}},['Reason: '+(r.reject_reason||'')]));
+    }else if(r.status==='paid'&&r.receipt_url){
+      detail.append(h('a',{href:r.receipt_url,target:'_blank',rel:'noopener',style:{fontSize:'12px',color:'var(--gold)'}},['View receipt']));
+    }
+    detail.append(msg);
+    var toggle=btn('Review','btn-outline',async function(){
+      if(detail.style.display==='none'){detail.style.display='block';toggle.textContent='Hide';var bd=await loadBreakdown();renderBreakdown(bd);}
+      else{detail.style.display='none';toggle.textContent='Review';}
+    },{style:{marginTop:'8px'}});
+    row.append(bankSlot,toggle,detail);
+    return row;
+  }
+  container.append(
+    h('h2',{style:{fontSize:'26px',marginBottom:'8px'}},['Payout requests']),
+    h('p',{cls:'muted',style:{fontSize:'13px',marginBottom:'16px',lineHeight:'1.7'}},['Tutors request completed cycles. Review each class, then approve, reject with proof, or mark paid with the receipt.']),
+    (function(){
+      var out=h('div',{style:{fontSize:'12px',color:'var(--muted)',lineHeight:'1.7',marginTop:'8px',display:'none'}});
+      var go=btn('Update earnings & notify tutors','btn-outline',async function(){
+        if(!confirm('Calculate any newly completed cycles and email each tutor whose balance just became available?'))return;
+        go.disabled=true;go.textContent='Working\u2026';
+        var s2=await sb.auth.getSession();var tok=s2&&s2.data&&s2.data.session&&s2.data.session.access_token;
+        var j={};
+        try{var res=await fetch(SURL+'/functions/v1/payout-notify',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+tok,'apikey':SKEY},body:'{}'});j=await res.json();}catch(e){j={error:String(e&&e.message||e)};}
+        go.disabled=false;go.textContent='Update earnings & notify tutors';
+        out.style.display='block';
+        if(j.error){out.style.color='#ff6b6b';out.textContent=j.error;return;}
+        out.style.color='var(--muted)';
+        var t=j.tutors||[];
+        out.textContent='New cycles calculated: '+(j.new_cycles_created||0)+'. '+(t.length?'Emailed: '+t.map(function(x){return x.tutor+(x.sent===false?' (failed: '+(x.error||'')+')':' ('+dfNaira(x.total)+')');}).join(', ')+'.':'No tutors needed an email.');
+      },{style:{marginBottom:'14px'}});
+      var box=div({},[go,out]);return box;
+    })(),
+    section('Pending',reqs.filter(function(r){return r.status==='requested';}),'No pending requests.'),
+    section('Processing',reqs.filter(function(r){return r.status==='processing';}),'Nothing is processing.'),
+    section('History',reqs.filter(function(r){return r.status==='paid'||r.status==='rejected';}),'No completed requests yet.')
+  );
+}
+
+// Read-only record of the old payroll payments (kept for history; the 12th payroll flow is switched off).
+async function dfRenderLegacyPayrollHistory(container){
+  var r=await sb.from('tutor_payouts').select('*').eq('status','paid').order('paid_at',{ascending:false});
+  var rows=r.data||[];
+  var nm=await dfNamesFor(rows.map(function(x){return x.tutor_id;}).concat(rows.map(function(x){return x.student_id;})));
+  var box=div({cls:'card',style:{padding:'16px',marginBottom:'16px'}});
+  var body=div({style:{display:'none',marginTop:'10px'}});
+  var tg=btn('Old payroll history (read-only, '+rows.length+')','btn-outline',function(){body.style.display=body.style.display==='none'?'block':'none';});
+  rows.forEach(function(x){
+    body.append(div({style:{display:'flex',justifyContent:'space-between',gap:'10px',flexWrap:'wrap',padding:'7px 0',borderTop:'1px solid var(--border)',fontSize:'12px'}},[h('span',{},[(nm[x.tutor_id]||'Tutor')+' → '+(nm[x.student_id]||'Student')+(x.cycle_start?' · '+dfFmtDay(x.cycle_start)+' – '+dfFmtDay(x.cycle_end):'')]),h('span',{cls:'df-amt'},[dfNaira(x.amount_naira)+' · '+dfFmtDay(x.paid_at)])]));
+  });
+  box.append(tg,body);container.append(box);
+}
 
 dfInitMail();
 dfInitReviewLock();
