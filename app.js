@@ -16121,7 +16121,7 @@ async function showTeamTab(){
         const row=div({style:{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'12px',background:'var(--card2)',border:'1px solid var(--border)',borderRadius:'4px'}});
         const info=div({});
         info.append(h('div',{style:{fontWeight:'bold'}},[document.createTextNode(admin.profiles?.full_name||admin.profiles?.email||'Unknown')]));
-        info.append(h('div',{style:{fontSize:'11px',color:'var(--dim)'}},[document.createTextNode('Role: '+admin.role+dfStaffTagSuffix(admin)+' · '+(admin.profiles?.email||''))]));
+        info.append(h('div',{style:{fontSize:'11px',color:'var(--dim)'}},[document.createTextNode('Role: '+admin.role+dfStaffTagSuffix(admin)+(admin.is_tutor?(admin.pay_type==='full_time'?' · Full time':' · Part time'):'')+' · '+(admin.profiles?.email||''))]));
         row.append(info);
         const actions=div({style:{display:'flex',gap:'8px',flexWrap:'wrap',alignItems:'center'}});
         if(isSuperAdmin){
@@ -16132,8 +16132,20 @@ async function showTeamTab(){
           const tutorCheck=h('input',{type:'checkbox'});
           tutorCheck.checked=!!admin.is_tutor;
           tutorLabel.append(tutorCheck,document.createTextNode('Tutoring'));
-          const updateBtn=btn('Update','btn-outline',async()=>{await sb.from('admin_roles').update({role:roleSel.value,is_tutor:tutorCheck.checked}).eq('id',admin.id);loadSubTab('teamAdmin');},{style:{fontSize:'10px',padding:'4px 10px'}});
-          actions.append(roleSel,tutorLabel,updateBtn);
+          // Pay type: full time = flat tier pay (13,000 off for every class someone stands in for); part time = 13,000 for every class they teach
+          const payTypeSel=h('select',{title:'Full time: flat tier pay, minus 13,000 for each class someone stands in for. Part time: 13,000 for every class taught.',style:{padding:'4px',fontSize:'11px',background:'var(--bg)',border:'1px solid var(--border)',borderRadius:'2px'}});
+          [['part_time','Part time'],['full_time','Full time']].forEach(function(o){payTypeSel.append(h('option',{value:o[0]},[document.createTextNode(o[1])]));});
+          payTypeSel.value=admin.pay_type||'part_time';
+          const updateBtn=btn('Update','btn-outline',async()=>{
+            const up=await sb.from('admin_roles').update({role:roleSel.value,is_tutor:tutorCheck.checked}).eq('id',admin.id);
+            if(up.error){alert('Could not update: '+up.error.message);return;}
+            if(tutorCheck.checked&&payTypeSel.value!==(admin.pay_type||'part_time')){
+              const pt=await sb.rpc('set_tutor_pay_type',{p_user:admin.user_id,p_type:payTypeSel.value});
+              if(pt.error){alert('Could not change pay type: '+pt.error.message);return;}
+            }
+            loadSubTab('teamAdmin');
+          },{style:{fontSize:'10px',padding:'4px 10px'}});
+          actions.append(roleSel,tutorLabel,payTypeSel,updateBtn);
           // Reset password inline
           const resetRow=div({style:{display:'none',marginTop:'8px',gap:'8px',alignItems:'center'}});
           const resetInp=inp('New password (min 6 chars)','password','');
