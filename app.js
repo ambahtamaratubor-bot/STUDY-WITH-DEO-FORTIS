@@ -2765,6 +2765,21 @@ async function dfInsertResult(table,row,flagged){
   if(r.error&&/flagged/i.test(r.error.message||''))r=await sb.from(table).insert(row).select('id').single();
   return r;
 }
+// Q-Bank save that survives a missing optional column: if the full insert fails, retry with fewer columns
+// so the attempt still gets an id (the reason picker needs it).
+async function dfInsertResultLoose(table,row,flagged,optionalCols){
+  var r=await dfInsertResult(table,row,flagged);
+  if(r&&r.data&&r.data.id)return r;
+  var firstErr=r&&r.error;
+  var cur=Object.assign({},row);
+  var cols=optionalCols||[];
+  for(var i=0;i<cols.length;i++){
+    delete cur[cols[i]];
+    var r2=await dfInsertResult(table,cur,flagged);
+    if(r2&&r2.data&&r2.data.id){console.warn('[Q-Bank] saved without columns: '+cols.slice(0,i+1).join(', ')+' (first error: '+(firstErr&&firstErr.message)+')');return r2;}
+  }
+  return r||{data:null,error:firstErr};
+}
 var DF_MARK_BADGE='<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round" style="vertical-align:-1px;margin-right:4px"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
 function dfMarkedBadge(){return h('span',{style:{fontFamily:'Inter,sans-serif',fontSize:'10px',fontWeight:'700',color:'var(--gold)',border:'1px solid var(--gold)',borderRadius:'999px',padding:'2px 9px',letterSpacing:'0.5px',whiteSpace:'nowrap',display:'inline-flex',alignItems:'center'},html:DF_MARK_BADGE+'Marked'});}
 
@@ -11066,7 +11081,7 @@ flushActiveTime();
 const score=questions.filter(q=>answers[q.id]===q.correct_answer).length;
 const timeTakenSeconds=examStartedAt?Math.round((Date.now()-examStartedAt)/1000):0;
 const questionTimesSeconds={};Object.keys(qTimeMs).forEach(function(k){questionTimesSeconds[k]=Math.round(qTimeMs[k]/1000);});
-const ins=await dfInsertResult('vignette_scores',{user_id:S.user.id,topic:selTopic,score,total:questions.length,mode,answers:answers,questions:questions,highlights:highlights,time_taken_seconds:timeTakenSeconds,question_times:questionTimesSeconds,answer_changes:ansChanges},flagged);
+const ins=await dfInsertResultLoose('vignette_scores',{user_id:S.user.id,topic:selTopic,score,total:questions.length,mode,answers:answers,questions:questions,highlights:highlights,time_taken_seconds:timeTakenSeconds,question_times:questionTimesSeconds,answer_changes:ansChanges},flagged,['answer_changes','question_times','highlights']);
 currentVignetteResultId=(ins.data&&ins.data.id)||null;
 if(S.profile?.is_free_tier!==true||isInTrial()){var _vpts=questions.length*2;await sb.from('profiles').update({total_points:(S.profile?.total_points||0)+_vpts}).eq('id',S.user.id);if(S.profile)S.profile.total_points=(S.profile.total_points||0)+_vpts;}
 await updateStreak();
@@ -11136,6 +11151,12 @@ page.innerHTML='';page.append(nav);
 const inner=div({cls:'inner-sm'});
 inner.append(skelCard([['40%'],['80%'],['60%']]));
 var errorReasons={};
+if(!currentVignetteResultId){
+  try{
+    var _lk=await sb.from('vignette_scores').select('id').eq('user_id',S.user.id).eq('topic',selTopic).order('created_at',{ascending:false}).limit(1);
+    if(_lk.data&&_lk.data[0])currentVignetteResultId=_lk.data[0].id;
+  }catch(e){}
+}
 if(currentVignetteResultId){
   var er=await sb.from('question_error_log').select('question_id,reason').eq('student_id',S.user.id).eq('result_id',currentVignetteResultId);
   (er.data||[]).forEach(function(row){errorReasons[row.question_id]=row.reason;});
