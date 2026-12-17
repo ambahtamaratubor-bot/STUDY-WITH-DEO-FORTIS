@@ -19652,7 +19652,7 @@ async function dfPayoutOpenCount(){
 }
 
 async function dfPhLoad(){
-  var D={reqs:[],prof:{},bank:{},bonuses:[],bonusOk:true,tutors:[],asg:[],rates:{},staffOpen:0,err:''};
+  var D={done:{},reqs:[],prof:{},bank:{},bonuses:[],bonusOk:true,tutors:[],asg:[],rates:{},staffOpen:0,err:''};
   var res=await Promise.all([
     sb.from('payout_requests').select('*').order('requested_at',{ascending:false}),
     dfFetchBankMap(),
@@ -19660,7 +19660,8 @@ async function dfPhLoad(){
     sb.from('tutor_assignments').select('id,tutor_id,student_id,weekly_frequency,full_monthly_payment,status,pay_mode'),
     sb.from('payout_rates').select('tier,monthly_amount,per_class_amount'),
     sb.from('payout_bonuses').select('*').order('created_at',{ascending:false}),
-    sb.from('staff_payouts').select('id,status,archived')
+    sb.from('staff_payouts').select('id,status,archived'),
+    sb.from('tutoring_students').select('user_id,active,completed_at')
   ]);
   if(res[0].error)D.err='Could not load payout requests: '+res[0].error.message;
   D.reqs=res[0].data||[];
@@ -19673,6 +19674,7 @@ async function dfPhLoad(){
   D.asg=res[3].data||[];
   (res[4].data||[]).forEach(function(r){D.rates[r.tier]=r;});
   if(res[5].error)D.bonusOk=false;else D.bonuses=res[5].data||[];
+  D.done={};(res[7].data||[]).forEach(function(x){if(x.active===false||x.completed_at)D.done[x.user_id]=true;});
   D.staffOpen=(res[6].data||[]).filter(function(s){return s.status!=='paid'&&!s.archived;}).length;
   var ids=[];
   function add(i){if(i&&ids.indexOf(i)===-1)ids.push(i);}
@@ -19947,7 +19949,9 @@ async function dfRenderPayoutsHub(content,opts){
   // ---- tutors tab ----
   function stdBase(freq){var t=Number(freq)>=4?'four_weekly':'standard';return Number((D.rates[t]||{}).monthly_amount||0);}
   function buildTutor(t){
-    var asgs=D.asg.filter(function(a){return a.tutor_id===t.user_id;}).sort(function(a,b){return (a.status==='active'?0:1)-(b.status==='active'?0:1)||nm(a.student_id).localeCompare(nm(b.student_id));});
+    var allAsgs=D.asg.filter(function(a){return a.tutor_id===t.user_id;});
+    var doneCount=allAsgs.filter(function(a){return D.done[a.student_id];}).length;
+    var asgs=allAsgs.filter(function(a){return !D.done[a.student_id];}).sort(function(a,b){return (a.status==='active'?0:1)-(b.status==='active'?0:1)||nm(a.student_id).localeCompare(nm(b.student_id));});
     var ub=unpaidBonuses(t.user_id);var ubTotal=sum(ub,function(b){return b.amount;});
     var isOpen=!!state.open[t.user_id]||!!state.q.trim();
     var row=div({cls:'df-ph-row fade'});
@@ -19972,7 +19976,7 @@ async function dfRenderPayoutsHub(content,opts){
     if(t.pay_type==='part_time'){
       body.append(h('p',{style:{fontSize:'12px',color:'var(--muted)',margin:'0 0 14px',lineHeight:'1.7'}},['Part-time tutors have no monthly base. They are paid '+dfNaira((D.rates.cover||{}).per_class_amount)+' for each class they cover.']));
     }else if(!asgs.length){
-      body.append(h('p',{style:{fontSize:'12px',color:'var(--dim)',margin:'0 0 14px'}},['No students assigned yet.']));
+      body.append(h('p',{style:{fontSize:'12px',color:'var(--dim)',margin:'0 0 14px'}},[doneCount?'No current students.':'No students assigned yet.']));
     }else{
       var tb=h('table',{cls:'df-ph-tbl'});
       tb.append(h('tr',{},[h('th',{},['Student']),h('th',{},['Per week']),h('th',{},['Status']),h('th',{},['Monthly base (\u20a6)']),h('th',{},[''])]));
@@ -20009,7 +20013,7 @@ async function dfRenderPayoutsHub(content,opts){
         tb.append(tr);
       });
       body.append(div({style:{overflowX:'auto'}},[tb]));
-      body.append(h('p',{cls:'df-ph-hint',style:{marginTop:'8px'}},['Standard is '+dfNaira(stdBase(1))+' a month, or '+dfNaira(stdBase(4))+' for 4\u00d7 a week. A custom amount applies to cycles calculated from now on. Cycles already calculated keep their amount.']));
+      body.append(h('p',{cls:'df-ph-hint',style:{marginTop:'8px'}},[(doneCount?doneCount+' completed student'+(doneCount===1?'':'s')+' not shown. ':'')+'Standard is '+dfNaira(stdBase(1))+' a month, or '+dfNaira(stdBase(4))+' for 4\u00d7 a week. A custom amount applies to cycles calculated from now on. Cycles already calculated keep their amount.']));
     }
     // bonuses
     body.append(h('div',{cls:'df-ph-sec',style:{marginTop:'16px'}},['Bonuses']));
