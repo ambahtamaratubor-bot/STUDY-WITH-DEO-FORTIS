@@ -513,7 +513,7 @@ let S={page:'landing',user:null,profile:null};
 let signingUp=false;
 let payLinks={monthly:'#',sixmonth:'#',yearly:'#'};
 sb.from('admin_settings').select('link_monthly,link_sixmonth,link_yearly').single().then(({data})=>{if(data)payLinks={monthly:data.link_monthly||'#',sixmonth:data.link_sixmonth||'#',yearly:data.link_yearly||'#'};});
-function go(p){dfRefreshEvidence();S.page=p;dfStudentLockApply();try{localStorage.setItem('df-page',p);}catch(e){}if(window._goT)clearTimeout(window._goT);window._goT=setTimeout(render,0);}
+function go(p){if(p==='dashboard')S.viewStep1=false;dfRefreshEvidence();S.page=p;dfStudentLockApply();try{localStorage.setItem('df-page',p);}catch(e){}if(window._goT)clearTimeout(window._goT);window._goT=setTimeout(render,0);}
 function isInTrial(){return S.profile?.is_free_tier===true&&S.inTrial===true;}
 sb.auth.onAuthStateChange(function(event,session){
   if(signingUp)return;
@@ -645,8 +645,9 @@ if(data){
       }
     }
   }
+  try{var _ts=await sb.from('tutoring_students').select('step').eq('user_id',id).eq('active',true).maybeSingle();S.tutStep=(_ts&&_ts.data&&_ts.data.step)||0;}catch(e){S.tutStep=0;}
   if(requiredPage){if(S.page!==requiredPage)go(requiredPage);return;}
-  var validPages=['dashboard','study','flashcards','vignette','feynman','theory','notes','leaderboard','tutoring'];
+  var validPages=['dashboard','study','flashcards','vignette','feynman','theory','notes','leaderboard','tutoring','step2'];
   var _admKeep=false;try{_admKeep=S.page==='admin'&&localStorage.getItem('df-admin-session')==='1';}catch(e){}
   if(!_admKeep&&!validPages.includes(S.page)){go('dashboard');}
 }
@@ -4379,11 +4380,14 @@ ov.append(box);document.body.append(ov);
 function tutoring(){
 const GUEST=!!window.DF_SELFASSESS;window.DF_SELFASSESS=false;
 const page=div({});
+const VSTEP=(S.tutStep===2)?(S.viewStep1?1:2):0; // which step's data this page shows (0 = no filtering)
+let S2=null;if(VSTEP===2&&!GUEST){S2=dfStep2Shell({active:'wing',label:'Tutoring Wing'});}
 const nav=div({cls:'dash-nav'});
 const rightNav=div({style:{display:'flex',gap:'12px',alignItems:'center'}},[]);
 rightNav.append(GUEST?btn('\u2190 Back to site','btn-outline',()=>go(S.user?'dashboard':'landing'),{style:{padding:'8px 16px',color:'#FFFFFF',borderColor:'rgba(255,255,255,0.4)'}}):btn('\u2190 Dashboard','btn-outline',()=>go('dashboard'),{style:{padding:'8px 16px'}}),makeThemeBtn());
 nav.append(dfLogo(),rightNav);
 if(GUEST){nav.style.background='#0A0805';nav.style.borderBottom='1px solid rgba(184,146,46,0.15)';}
+if(S2)nav.style.display='none';
 page.append(nav);
 const heroHost=div({});
 if(GUEST)heroHost.append(div({style:{background:'#0A0805',minHeight:'calc(100vh - 64px)'}}));
@@ -4393,13 +4397,13 @@ const wingHeader=div({},[
   h('span',{cls:'chapter',html:'Tutoring Wing'},[]),
   h('h2',{style:{fontFamily:"'Plus Jakarta Sans',sans-serif",fontSize:'26px',marginBottom:'8px'},html:'Tutoring Wing'},[]),
   h('p',{cls:'muted',style:{fontSize:'14px',marginBottom:'12px'},html:'Your assigned tests, tasks and results \u2014 sit them, clear them, review them.'},[]),
-  div({style:{marginBottom:'20px',display:'flex',gap:'8px',flexWrap:'wrap'}},[btn('My payments','btn-outline',function(){currentTab='payments';paintTabs();renderTab();},{style:{fontSize:'11px',padding:'6px 14px'}}),btn('Book a session \u2192','btn-outline',function(){showBooking();},{style:{fontSize:'11px',padding:'6px 14px'}})])
+  div({style:{marginBottom:'20px',display:'flex',gap:'8px',flexWrap:'wrap'}},[btn('My payments','btn-outline',function(){currentTab='payments';paintTabs();renderTab();},{style:{fontSize:'11px',padding:'6px 14px'}}),btn('Book a session \u2192','btn-outline',function(){showBooking();},{style:{fontSize:'11px',padding:'6px 14px'}}),(S.tutStep===2&&S.viewStep1&&!GUEST)?btn('Back to Step 2 \u2192','btn-gold',function(){S.viewStep1=false;go('tutoring');},{style:{fontSize:'11px',padding:'6px 14px'}}):null])
 ]);
 if(GUEST){wingHeader.innerHTML='';wingHeader.style.display='none';}
 inner.append(wingHeader);
 page.append(inner);
 
-let currentTab='dashboard';
+let currentTab=window.DF_TUT_TAB||'dashboard';window.DF_TUT_TAB=null;
 const tabBar=div({style:{display:'flex',gap:'8px',marginBottom:'20px',flexWrap:'wrap'}},[]);
 const content=div({});
 inner.append(tabBar,content);
@@ -4407,6 +4411,7 @@ const TABS=[['tests','Assigned Tests'],['tasks','Tasks'],['results','My Results'
 
 function enterFullscreen(){
   dfPayBannerSuppress(true);
+  if(S2)S2.hideChrome(true);
   nav.style.display='none';
   heroHost.style.display='none';
   wingHeader.style.display='none';
@@ -4417,7 +4422,8 @@ function enterFullscreen(){
 function exitFullscreen(){
   dfAssessUiSet(false);
   try{dfNbmeCleanup(true);}catch(e){}
-  nav.style.display='';
+  if(S2)S2.hideChrome(false);
+  nav.style.display=S2?'none':'';
   heroHost.style.display='';
   wingHeader.style.display='';
   tabBar.style.display='';
@@ -4443,10 +4449,11 @@ async function loadData(){
     try{var cp=await sb.rpc('my_program_completion');if(cp&&!cp.error&&cp.data)DATA.completion=cp.data;}catch(e){}
     return;
   }
-  const a=await sb.from('tutoring_assignments').select('id,due_date,due_time,test_id,tutoring_tests(id,title,mode,time_limit)').eq('student_id',S.user.id).order('assigned_at',{ascending:false});
-  DATA.assignments=a.data||[];
+  const a=await sb.from('tutoring_assignments').select('id,due_date,due_time,test_id,tutoring_tests(id,title,mode,time_limit,step)').eq('student_id',S.user.id).order('assigned_at',{ascending:false});
+  DATA.assignments=(a.data||[]).filter(function(x){return !VSTEP||((x.tutoring_tests&&x.tutoring_tests.step)||1)===VSTEP;});
   const r=await sb.from('tutoring_results').select('*').eq('student_id',S.user.id).order('taken_at',{ascending:false});
   DATA.results=r.data||[];
+  if(VSTEP){var _tids=Array.from(new Set(DATA.results.map(function(x){return x.test_id;}).filter(Boolean)));var _sm={};if(_tids.length){var _tr=await sb.from('tutoring_tests').select('id,step').in('id',_tids);(_tr.data||[]).forEach(function(t){_sm[t.id]=t.step;});}DATA.results=DATA.results.filter(function(x){return (_sm[x.test_id]||1)===VSTEP;});}
   const k=await sb.from('tutoring_tasks').select('*').eq('student_id',S.user.id).order('due_date',{ascending:true});
   DATA.tasks=k.data||[];
   DATA.counts={};
@@ -4455,10 +4462,11 @@ async function loadData(){
     const q=await sb.from('tutoring_questions').select('test_id').in('test_id',tids);
     (q.data||[]).forEach(function(row){DATA.counts[row.test_id]=(DATA.counts[row.test_id]||0)+1;});
   }
-  const aa=await sb.from('tutoring_assessment_assignments').select('id,due_date,due_time,unlocked,assessment_id,tutoring_assessments(id,title,mode,time_limit,block_size,break_minutes,shuffle_questions)').eq('student_id',S.user.id).order('assigned_at',{ascending:false});
-  DATA.assessAssignments=aa.data||[];
+  const aa=await sb.from('tutoring_assessment_assignments').select('id,due_date,due_time,unlocked,assessment_id,tutoring_assessments(id,title,mode,time_limit,block_size,break_minutes,shuffle_questions,step)').eq('student_id',S.user.id).order('assigned_at',{ascending:false});
+  DATA.assessAssignments=(aa.data||[]).filter(function(x){return !VSTEP||((x.tutoring_assessments&&x.tutoring_assessments.step)||1)===VSTEP;});
   const ar=await sb.from('tutoring_assessment_results').select('*').eq('student_id',S.user.id).order('taken_at',{ascending:false});
   DATA.assessResults=ar.data||[];
+  if(VSTEP){var _aids=Array.from(new Set(DATA.assessResults.map(function(x){return x.assessment_id;}).filter(Boolean)));var _am={};if(_aids.length){var _ar2=await sb.from('tutoring_assessments').select('id,step').in('id',_aids);(_ar2.data||[]).forEach(function(t){_am[t.id]=t.step;});}DATA.assessResults=DATA.assessResults.filter(function(x){return (_am[x.assessment_id]||1)===VSTEP;});}
   DATA.assessCounts={};
   const aids=DATA.assessAssignments.map(function(x){return x.assessment_id;}).filter(Boolean);
   if(aids.length){
@@ -4504,6 +4512,7 @@ function dfCompletionCard(c){
 }
 function renderTab(){
   content.innerHTML='';
+  if(S2)S2.setActive({dashboard:'wing',tests:'qbank',tasks:'wing',results:'results',assessments:'assessments',payments:'wing'}[currentTab]||'wing');
   if(GUEST){dfGuestHub();return;}
   if(!DATA.enrolled&&DATA.completion){content.append(dfCompletionCard(DATA.completion));return;}
   if(!DATA.enrolled){
@@ -7144,6 +7153,7 @@ content.append(skelCard([['40%'],['100%'],['80%'],['100%']]));
     ]));
   }
 })();
+if(S2){S2.content.append(page);return S2.root;}
 return page;
 }
 /* ===================== SELF ASSESSMENT: PUBLIC PAGES ===================== */
@@ -7335,7 +7345,284 @@ async function dfSaSettingsPanel(host){
 // The assessment list is built in another part of the app, so the dropdown is shared through window.
 window.dfSaPortalSelect=dfSaPortalSelect;window.dfSaSettingsPanel=dfSaSettingsPanel;
 
-const pages={landing,signup,login,pending,dashboard,study,flashcards,vignette,leaderboard,admin,feynman,theory,notes,about,tutoring,selfassess,selfweek};
+/* ===================== STEP 2 INTERFACE (shell + QBank page) ===================== */
+function dfStep2Css(){
+  if(document.getElementById('df-s2-style'))return;
+  var st=document.createElement('style');st.id='df-s2-style';
+  st.textContent=[
+'.s2-root{--bg:#0A1322;--card:#101B30;--card2:#15233D;--border:rgba(217,169,78,0.20);--text:#E9EEF7;--muted:#A9B6CB;--dim:#7E8DA6;--gold:#D9A94E;--gold-subtle:rgba(217,169,78,0.12);--teal:#4FC79A;display:flex;min-height:100vh;background:#0A1322;color:#E9EEF7;font-family:Inter,sans-serif}',
+'.s2-side{width:236px;flex-shrink:0;background:#0C1628;border-right:1px solid rgba(255,255,255,0.07);padding:22px 14px;display:flex;flex-direction:column;gap:6px;position:sticky;top:0;height:100vh;box-sizing:border-box;overflow-y:auto}',
+'.s2-logo{padding:2px 8px 22px}',
+'.s2-nav{display:flex;align-items:center;gap:14px;padding:12px 14px;border-radius:10px;color:#A9B6CB;cursor:pointer;font-size:14px;border:none;background:transparent;width:100%;text-align:left;font-family:inherit}',
+'.s2-nav:hover{background:rgba(255,255,255,0.05);color:#E9EEF7}',
+'.s2-nav.on{background:linear-gradient(180deg,#E6BD6A,#C99A3F);color:#0A1322;font-weight:600}',
+'.s2-nav svg{width:20px;height:20px;flex-shrink:0}',
+'.s2-promo{margin-top:auto;margin-bottom:70px;border:1px solid rgba(217,169,78,0.28);border-radius:12px;padding:16px 12px;text-align:center;color:#D9A94E;font-size:14px;line-height:1.4;background:rgba(255,255,255,0.02)}',
+'.s2-main{flex:1;min-width:0;display:flex;flex-direction:column}',
+'.s2-top{display:flex;align-items:center;gap:18px;padding:18px 28px;border-bottom:1px solid rgba(255,255,255,0.07)}',
+'.s2-crumb{flex:1;font-size:15px;color:#A9B6CB;font-family:Inter,sans-serif}.s2-crumb b{color:#E9EEF7;font-weight:600}',
+'.s2-search{width:340px;max-width:40vw;background:transparent;border:1px solid rgba(255,255,255,0.16);border-radius:999px;padding:10px 18px;color:#E9EEF7;font-size:13px;font-family:inherit;outline:none}',
+'.s2-search:focus{border-color:#D9A94E}',
+'.s2-ico{position:relative;width:38px;height:38px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#E9EEF7;cursor:pointer;background:transparent;border:none}',
+'.s2-dot{position:absolute;top:6px;right:7px;width:9px;height:9px;border-radius:50%;background:#FF5A4F;display:none}',
+'.s2-av{width:38px;height:38px;border-radius:50%;background:#D9A94E;color:#0A1322;font-weight:700;font-size:13px;display:flex;align-items:center;justify-content:center;cursor:pointer;border:none}',
+'.s2-menu{position:absolute;right:0;top:46px;background:#101B30;border:1px solid rgba(217,169,78,0.25);border-radius:10px;padding:6px;min-width:190px;z-index:50;box-shadow:0 10px 30px rgba(0,0,0,0.45);display:none}',
+'.s2-menu button{display:block;width:100%;text-align:left;background:transparent;border:none;color:#E9EEF7;padding:10px 12px;font-size:13px;border-radius:7px;cursor:pointer;font-family:inherit}',
+'.s2-menu button:hover{background:rgba(255,255,255,0.06)}',
+'.s2-content{padding:26px 28px 48px;flex:1}',
+'.s2-theme{--bg:#0A1322;--card:#101B30;--card2:#15233D;--surface:#101B30;--border:rgba(217,169,78,0.20);--text:#E9EEF7;--muted:#A9B6CB;--dim:#7E8DA6;--gold:#D9A94E;--gold-subtle:rgba(217,169,78,0.12);--teal:#4FC79A;background:#0A1322;color:#E9EEF7;border-radius:14px;padding:22px}',
+'.s2-full .s2-side,.s2-full .s2-top{display:none}.s2-full .s2-content{padding:0}',
+'.s2-h1{font-family:"Playfair Display",Georgia,serif;font-size:44px;font-weight:700;color:#D9A94E;margin:0 0 6px;line-height:1.1}',
+'.s2-tag{font-family:Georgia,serif;font-style:italic;font-size:22px;color:#E9EEF7;margin:0 0 10px}',
+'.s2-rule{width:100px;height:3px;background:#D9A94E;border-radius:2px;margin-bottom:22px}',
+'.s2-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-bottom:28px}',
+'.s2-stat{display:flex;align-items:center;gap:16px;background:#0F1A2E;border:1px solid rgba(217,169,78,0.22);border-radius:14px;padding:18px 20px}',
+'.s2-stat svg{width:42px;height:42px;flex-shrink:0}',
+'.s2-stat small{display:block;font-size:14px;color:#C9D3E3;margin-bottom:4px}.s2-stat b{font-size:34px;font-weight:700;color:#fff}',
+'.s2-h2{font-family:"Playfair Display",Georgia,serif;font-size:24px;font-weight:700;color:#E9EEF7;margin:0 0 14px}',
+'.s2-modes{display:grid;grid-template-columns:1.15fr 1fr 1fr;gap:16px;margin-bottom:26px}',
+'.s2-mode{display:flex;gap:16px;background:#0F1A2E;border:1px solid rgba(255,255,255,0.12);border-radius:14px;padding:20px;cursor:pointer;transition:transform .15s,border-color .15s;position:relative;min-height:150px}',
+'.s2-mode:hover{transform:translateY(-2px);border-color:#D9A94E}.s2-mode.hot{border-color:#D9A94E;box-shadow:0 0 0 1px rgba(217,169,78,0.5)}',
+'.s2-mode svg.big{width:54px;height:54px;flex-shrink:0}',
+'.s2-mode h3{font-family:"Playfair Display",Georgia,serif;font-size:21px;margin:0 0 6px;color:#fff;border-left:1px solid rgba(255,255,255,0.15);padding-left:16px}',
+'.s2-mode p{font-size:14px;color:#C9D3E3;margin:0 0 14px;line-height:1.45;border-left:1px solid rgba(255,255,255,0.15);padding-left:16px}',
+'.s2-chip{display:inline-flex;align-items:center;gap:8px;border-radius:999px;padding:6px 14px;font-size:12.5px;font-weight:500;border:1px solid}',
+'.s2-go{position:absolute;right:16px;bottom:16px;width:38px;height:38px;border-radius:50%;background:#D9A94E;color:#0A1322;display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:700}',
+'.s2-cols{display:grid;grid-template-columns:2fr 1fr;gap:16px;align-items:start}',
+'.s2-panel{background:#0F1A2E;border:1px solid rgba(255,255,255,0.12);border-radius:14px;overflow:hidden;margin-bottom:16px}',
+'.s2-ph{display:flex;align-items:center;gap:12px;padding:16px 20px;border-bottom:1px solid rgba(255,255,255,0.08)}',
+'.s2-ph h3{flex:1;margin:0;font-family:"Playfair Display",Georgia,serif;font-size:19px;color:#fff}',
+'.s2-ph a{color:#D9A94E;font-size:14px;cursor:pointer}',
+'.s2-tbl{width:100%;border-collapse:collapse;font-size:14px}',
+'.s2-tbl th{text-align:left;font-weight:600;color:#E9EEF7;padding:12px 20px 10px;border-bottom:1px solid rgba(255,255,255,0.08)}',
+'.s2-tbl td{padding:13px 20px;border-bottom:1px solid rgba(255,255,255,0.06);color:#E9EEF7}',
+'.s2-tbl tr.rw{cursor:pointer}.s2-tbl tr.rw:hover td{background:rgba(255,255,255,0.03)}',
+'.s2-pill{white-space:nowrap;display:inline-block;border-radius:999px;padding:4px 12px;font-size:12.5px;font-weight:500;border:1px solid}',
+'.s2-bar{display:inline-block;vertical-align:middle;width:100px;height:6px;background:rgba(255,255,255,0.12);border-radius:4px;margin-left:10px;overflow:hidden}.s2-bar i{display:block;height:100%;border-radius:4px}',
+'.s2-rec{padding:14px 20px}.s2-rec .r1{display:flex;justify-content:space-between;font-size:15px;margin-bottom:8px;color:#E9EEF7}',
+'.s2-rec .tk{height:7px;background:rgba(255,255,255,0.12);border-radius:5px;overflow:hidden}.s2-rec .tk i{display:block;height:100%;border-radius:5px}',
+'.s2-empty{padding:22px 20px;color:#A9B6CB;font-size:13.5px}',
+'.s2-asg{display:flex;align-items:center;gap:14px;padding:13px 20px;border-bottom:1px solid rgba(255,255,255,0.06)}.s2-asg:last-child{border-bottom:none}',
+'@media(max-width:1100px){.s2-stats{grid-template-columns:repeat(2,1fr)}.s2-modes{grid-template-columns:1fr}.s2-cols{grid-template-columns:1fr}}',
+'@media(max-width:860px){.s2-root{flex-direction:column}.s2-side{width:auto;height:auto;position:static;flex-direction:row;overflow-x:auto;padding:10px;gap:4px}.s2-logo,.s2-promo{display:none}.s2-nav{width:auto;white-space:nowrap;padding:10px 12px}.s2-top{padding:12px 16px}.s2-search{display:none}.s2-content{padding:18px 14px 40px}.s2-h1{font-size:32px}.s2-tag{font-size:18px}}'
+  ].join('\n');
+  document.head.appendChild(st);
+}
+var DF_S2_ICO={
+  home:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h5v-6h4v6h5V10"/></svg>',
+  qbank:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4h6v3H9z"/><path d="M9 12h6M9 16h6"/></svg>',
+  assess:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>',
+  results:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>',
+  cards:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="14" height="12" rx="2"/><path d="M7 3h14v12"/></svg>',
+  notes:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6z"/><path d="M9 12h7M9 16h7"/></svg>',
+  theory:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h7a3 3 0 0 1 2 1 3 3 0 0 1 2-1h7v14h-7a3 3 0 0 0-2 1 3 3 0 0 0-2-1H3z"/><path d="M12 6v14"/></svg>',
+  board:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4v2a3 3 0 0 0 3 3M17 6h3v2a3 3 0 0 1-3 3"/></svg>',
+  search:'<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>',
+  bell:'<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 17V11a6 6 0 0 1 12 0v6l2 2H4z"/><path d="M10 21h4"/></svg>',
+  timer:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 3h6"/></svg>',
+  brain:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4a3 3 0 0 0-3 3 3 3 0 0 0-2 5 3 3 0 0 0 2 5 3 3 0 0 0 6 1V4a3 3 0 0 0-3 0zM15 4a3 3 0 0 1 3 3 3 3 0 0 1 2 5 3 3 0 0 1-2 5 3 3 0 0 1-6 1"/></svg>',
+  grad:'<svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c3 2 9 2 12 0v-5"/></svg>'
+};
+function dfStep2Shell(opts){
+  opts=opts||{};dfStep2Css();
+  var root=div({cls:'s2-root'},[]);
+  var side=div({cls:'s2-side'},[]);
+  var logoWrap=div({cls:'s2-logo'},[dfLogo()]);side.append(logoWrap);
+  var NAV=[
+    ['home','Dashboard',DF_S2_ICO.home,function(){go('dashboard');}],
+    ['wing','Tutoring Wing',DF_S2_ICO.board,function(){window.DF_TUT_TAB=null;go('tutoring');}],
+    ['qbank','QBank',DF_S2_ICO.qbank,function(){go('step2');}],
+    ['assessments','Assessments',DF_S2_ICO.assess,function(){window.DF_TUT_TAB='assessments';go('tutoring');}],
+    ['results','Results',DF_S2_ICO.results,function(){window.DF_TUT_TAB='results';go('tutoring');}],
+    ['study','Study Session',DF_S2_ICO.timer,function(){go('study');}],
+    ['flashcards','Flashcards',DF_S2_ICO.cards,function(){go('flashcards');}],
+    ['feynman','Feynman Arena',DF_S2_ICO.brain,function(){go('feynman');}],
+    ['theory','Theory Hub',DF_S2_ICO.theory,function(){go('theory');}],
+    ['notes','My Notes',DF_S2_ICO.notes,function(){go('notes');}],
+    ['leaderboard','Leaderboard',DF_S2_ICO.board,function(){go('leaderboard');}]
+  ];
+  var navEls={};
+  NAV.forEach(function(n){
+    var b=h('button',{cls:'s2-nav'},[]);
+    b.append(h('span',{style:{display:'flex'},html:n[2]}),h('span',{},[n[1]]));
+    b.onclick=n[3];navEls[n[0]]=b;side.append(b);
+  });
+  var promo=div({cls:'s2-promo'},[h('div',{style:{marginBottom:'6px'},html:DF_S2_ICO.grad}),div({},['Stronger.']),div({style:{marginBottom:'12px'}},['Smarter. Further.']),
+    btn('View Step 1 page','btn-outline',function(){S.viewStep1=true;go('tutoring');},{style:{fontSize:'11px',padding:'6px 10px',width:'100%'}})]);
+  side.append(promo);
+  var main=div({cls:'s2-main'},[]);
+  var top=div({cls:'s2-top'},[]);
+  var crumb=div({cls:'s2-crumb'},[]);
+  var search=h('input',{cls:'s2-search',placeholder:'Search questions, topics\u2026',style:{display:'none'}});
+  var bell=h('button',{cls:'s2-ico',title:'Assigned questions',html:DF_S2_ICO.bell},[]);
+  var dot=h('span',{cls:'s2-dot'},[]);bell.append(dot);
+  bell.onclick=function(){window.DF_TUT_TAB='tests';go('tutoring');};
+  var nm=(S.profile&&S.profile.full_name)||'';var ini=nm.split(/\s+/).filter(Boolean).slice(0,2).map(function(w){return w[0].toUpperCase();}).join('')||'DF';
+  var av=h('button',{cls:'s2-av'},[ini]);
+  var menu=div({cls:'s2-menu'},[]);
+  var mb1=h('button',{},['View my Step 1 page']);mb1.onclick=function(){S.viewStep1=true;go('tutoring');};
+  var mb2=h('button',{},['Sign out']);mb2.onclick=function(){dfLogout();};
+  menu.append(mb1,mb2);
+  var avWrap=div({style:{position:'relative'}},[av,menu]);
+  av.onclick=function(e){e.stopPropagation();menu.style.display=menu.style.display==='block'?'none':'block';};
+  document.addEventListener('click',function(){menu.style.display='none';});
+  top.append(crumb,search,bell,avWrap);
+  var content=div({cls:'s2-content'},[]);
+  main.append(top,content);
+  root.append(side,main);
+  function setActive(key,label){
+    Object.keys(navEls).forEach(function(k){navEls[k].classList.toggle('on',k===key);});
+    crumb.innerHTML='';
+    crumb.append(document.createTextNode('Step 2  \u203a  '),h('b',{},[label||(NAV.filter(function(n){return n[0]===key;})[0]||[0,'Dashboard'])[1]]));
+  }
+  setActive(opts.active||'qbank',opts.label);
+  return{
+    root:root,content:content,search:search,setActive:setActive,
+    hideChrome:function(b){root.classList.toggle('s2-full',!!b);},
+    setBell:function(n){dot.style.display=n>0?'block':'none';}
+  };
+}
+function step2(){
+  if(S.tutStep!==2){setTimeout(function(){go('dashboard');},0);return div({});}
+  var shell=dfStep2Shell({active:'qbank',label:'QBank'});
+  shell.search.style.display='';
+  dfStep2Qbank(shell.content,{uid:S.user.id,search:shell.search,setBell:shell.setBell});
+  return shell.root;
+}
+// The QBank view. o.uid = whose data; o.readonly = tutor view (no navigation, no self-study cards).
+function dfStep2Qbank(c,o){
+  var EL=function(t,cl,txt){var e=document.createElement(t);if(cl)e.className=cl;if(txt!=null)e.textContent=txt;return e;};
+  c.append(skelCard([['40%'],['100%'],['80%']]));
+  (async function(){
+    try{
+      var uid=o.uid;
+      var ar=await sb.from('tutoring_assignments').select('id,due_date,due_time,test_id,tutoring_tests(id,title,mode,time_limit,step)').eq('student_id',uid).order('assigned_at',{ascending:false});
+      var rr=await sb.from('tutoring_results').select('id,assignment_id,test_id,test_title,mode,score,total,taken_at,time_taken_seconds').eq('student_id',uid).order('taken_at',{ascending:false});
+      var asg=(ar.data||[]).filter(function(a){return a.tutoring_tests&&a.tutoring_tests.step===2;});
+      var allRes=rr.data||[];
+      var tids=Array.from(new Set(allRes.map(function(x){return x.test_id;}).filter(Boolean)));
+      var stepOf={};
+      if(tids.length){var tr=await sb.from('tutoring_tests').select('id,step').in('id',tids);(tr.data||[]).forEach(function(t){stepOf[t.id]=t.step;});}
+      var res=allRes.filter(function(x){return stepOf[x.test_id]===2;});
+      var doneAsg={};res.forEach(function(x){if(x.assignment_id)doneAsg[x.assignment_id]=true;});
+      var pending=asg.filter(function(a){return !doneAsg[a.id];});
+      var qCount={};
+      var pids=pending.map(function(a){return a.test_id;}).filter(Boolean);
+      if(pids.length){var qc=await sb.from('tutoring_questions').select('test_id').in('test_id',pids);(qc.data||[]).forEach(function(r){qCount[r.test_id]=(qCount[r.test_id]||0)+1;});}
+      var done=0,correct=0,secs=0,secQ=0;
+      res.forEach(function(x){done+=x.total||0;correct+=x.score||0;if(x.time_taken_seconds){secs+=x.time_taken_seconds;secQ+=x.total||0;}});
+      var remaining=0;pending.forEach(function(a){remaining+=qCount[a.test_id]||0;});
+      var acc=done?Math.round(correct/done*100):null;
+      var avg=secQ?Math.round(secs/secQ):null;
+      function mmss(s){return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0');}
+      if(o.setBell)o.setBell(pending.length);
+      // topic accuracy from the latest Step 2 results
+      var topics={};
+      var latestIds=res.slice(0,12).map(function(x){return x.id;});
+      if(latestIds.length){
+        var qd=await sb.from('tutoring_results').select('id,questions,answers').in('id',latestIds);
+        (qd.data||[]).forEach(function(r){
+          var ans=r.answers||{};
+          (r.questions||[]).forEach(function(q){
+            var t=(q.topic&&String(q.topic).trim())||'General';
+            if(!topics[t])topics[t]={c:0,t:0};
+            topics[t].t++;
+            if(ans[q.id]&&ans[q.id]===String(q.correct_answer||'').toUpperCase())topics[t].c++;
+          });
+        });
+      }
+      var topicList=Object.keys(topics).map(function(k){return{name:k,pct:Math.round(topics[k].c/topics[k].t*100),n:topics[k].t};}).sort(function(a,b){return a.pct-b.pct;}).slice(0,3);
+
+      c.innerHTML='';
+      c.append(EL('h1','s2-h1','Clinical Question Bank'),EL('div','s2-tag','Build clinical confidence, one question at a time.'),EL('div','s2-rule'));
+      // stats
+      var stats=EL('div','s2-stats');
+      var ICO_OK='<svg viewBox="0 0 48 48" fill="none" stroke="#4FC79A" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="24" cy="24" r="19"/><path d="M15 25l7 7 12-14"/></svg>';
+      var ICO_TG='<svg viewBox="0 0 48 48" fill="none" stroke="#D9A94E" stroke-width="2.4" stroke-linecap="round"><circle cx="22" cy="26" r="17"/><circle cx="22" cy="26" r="10"/><circle cx="22" cy="26" r="3"/><path d="M24 24l14-14M33 10h5v5"/></svg>';
+      var ICO_LY='<svg viewBox="0 0 48 48" fill="none" stroke="#4FC79A" stroke-width="2.4" stroke-linejoin="round"><path d="M24 6l18 9-18 9-18-9z"/><path d="M6 24l18 9 18-9"/><path d="M6 33l18 9 18-9"/></svg>';
+      var ICO_CK='<svg viewBox="0 0 48 48" fill="none" stroke="#D9A94E" stroke-width="2.4" stroke-linecap="round"><circle cx="24" cy="24" r="19"/><path d="M24 12v13l8 5"/></svg>';
+      [[ICO_OK,'Questions Completed',String(done)],[ICO_TG,'Accuracy',acc==null?'\u2014':acc+'%'],[ICO_LY,'Questions Remaining',String(remaining)],[ICO_CK,'Avg. Time per Question',avg==null?'\u2014':mmss(avg)]].forEach(function(s){
+        var cd=EL('div','s2-stat');var ic=EL('span');ic.innerHTML=s[0];var tx=EL('div');tx.append(EL('small',null,s[1]),EL('b',null,s[2]));cd.append(ic.firstChild,tx);stats.append(cd);
+      });
+      c.append(stats);
+      // study modes
+      c.append(EL('h2','s2-h2','Choose Your Study Mode'));
+      var modes=EL('div','s2-modes');
+      function modeCard(hot,icon,title,desc,chipHtml,chipStyle,onClick){
+        var m=EL('div','s2-mode'+(hot?' hot':''));
+        var ic=EL('span');ic.innerHTML=icon;
+        var body=EL('div');body.style.flex='1';
+        body.append(EL('h3',null,title),EL('p',null,desc));
+        var chip=EL('span','s2-chip');chip.style.cssText=chipStyle;chip.textContent=chipHtml;
+        body.append(chip);
+        var go2=EL('span','s2-go','\u2192');
+        m.append(ic.firstChild,body,go2);if(o.readonly){m.style.cursor='default';go2.style.display='none';m.style.transform='none';}else m.onclick=onClick;return m;
+      }
+      var ICO_TUT='<svg class="big" viewBox="0 0 48 48" fill="none" stroke="#D9A94E" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="24" cy="15" r="6"/><circle cx="11" cy="21" r="4.5"/><circle cx="37" cy="21" r="4.5"/><path d="M13 40c0-7 5-12 11-12s11 5 11 12M3 38c0-5 3-9 8-10M45 38c0-5-3-9-8-10"/></svg>';
+      var ICO_BK='<svg class="big" viewBox="0 0 48 48" fill="none" stroke="#4FC79A" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10h14a6 6 0 0 1 6 6v24a5 5 0 0 0-5-5H4zM44 10H30a6 6 0 0 0-6 6v24a5 5 0 0 1 5-5h15z"/></svg>';
+      var ICO_TM='<svg class="big" viewBox="0 0 48 48" fill="none" stroke="#D9A94E" stroke-width="2.2" stroke-linecap="round"><circle cx="24" cy="27" r="16"/><path d="M24 27V17M19 6h10M24 6v5M37 11l3-3"/></svg>';
+      function openTutorTests(){window.DF_TUT_TAB='tests';go('tutoring');}
+      modes.append(
+        modeCard(true,ICO_TUT,'Tutor-Assigned Questions','Questions assigned by your tutor. Assigned deadlines.',pending.length?(pending.length+' assignment'+(pending.length===1?'':'s')+' pending'):'No pending assignments','color:#E6BD6A;border-color:rgba(217,169,78,0.6);background:rgba(217,169,78,0.08)',openTutorTests),
+        modeCard(false,ICO_BK,'Self-Study','Create your own question blocks. Select topics and quantity.','\u25B6  Start now','color:#4FC79A;border-color:rgba(79,199,154,0.6);background:rgba(79,199,154,0.08)',function(){go('vignette');}),
+        modeCard(false,ICO_TM,'Timed Examination','Simulated exam conditions. No explanations until submission.','Open the Q-Bank','color:#7FB2F0;border-color:rgba(127,178,240,0.6);background:rgba(127,178,240,0.08)',function(){go('vignette');})
+      );
+      if(o.readonly){while(modes.children.length>1)modes.removeChild(modes.lastChild);modes.style.gridTemplateColumns='minmax(0,520px)';}
+      c.append(modes);
+      // two columns
+      var cols=EL('div','s2-cols');
+      var recent=EL('div','s2-panel');
+      var rph=EL('div','s2-ph');rph.append(EL('h3',null,'Recently Attempted Question Blocks'));
+      var va=EL('a',null,'View All \u2192');va.onclick=function(){window.DF_TUT_TAB='results';go('tutoring');};if(!o.readonly)rph.append(va);recent.append(rph);
+      var tblWrap=EL('div');recent.append(tblWrap);
+      var recPanel=EL('div','s2-panel');
+      var rcph=EL('div','s2-ph');rcph.append(EL('h3',null,'Recommended Topics'));recPanel.append(rcph);
+      var recBody=EL('div');recPanel.append(recBody);
+      var colA=EL('div');colA.append(recent);var colB=EL('div');colB.append(recPanel);
+      cols.append(colA,colB);c.append(cols);
+
+      function fmtDate(d){return new Date(d).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});}
+      function paint(){
+        var q=((o.search&&o.search.value)||'').trim().toLowerCase();
+        tblWrap.innerHTML='';
+        var rows=res.filter(function(x){return !q||String(x.test_title||'').toLowerCase().indexOf(q)>=0;}).slice(0,8);
+        if(!rows.length){tblWrap.append(EL('div','s2-empty',res.length?'No attempted blocks match your search.':'No Step 2 blocks attempted yet. Finished blocks appear here.'));}
+        else{
+          var tb=EL('table','s2-tbl');var thd=EL('thead');var thr=EL('tr');['Date','Mode','Topic','Questions','Accuracy',''].forEach(function(x){thr.append(EL('th',null,x));});thd.append(thr);tb.append(thd);
+          var tbd=EL('tbody');
+          rows.forEach(function(x){
+            var tr=EL('tr',o.readonly?'':'rw');if(!o.readonly)tr.onclick=function(){window.DF_TUT_TAB='results';go('tutoring');};
+            var p=x.total?Math.round((x.score||0)/x.total*100):0;
+            var col=p>=80?'#4FC79A':p>=65?'#D9A94E':'#FF7A6B';
+            var td1=EL('td',null,fmtDate(x.taken_at));
+            var td2=EL('td');var pill=EL('span','s2-pill',x.mode==='timed'?'Timed Exam':'Tutor-Assigned');pill.style.cssText=x.mode==='timed'?'color:#7FB2F0;border-color:rgba(127,178,240,0.6)':'color:#E6BD6A;border-color:rgba(217,169,78,0.6)';td2.append(pill);
+            var td3=EL('td',null,x.test_title||'Test');var td4=EL('td',null,String(x.total||0));
+            var td5=EL('td');td5.append(document.createTextNode(p+'%'));var bar=EL('span','s2-bar');var fill=EL('i');fill.style.cssText='width:'+p+'%;background:'+col;bar.append(fill);td5.append(bar);
+            var td6=EL('td',null,'\u203a');td6.style.color='#A9B6CB';
+            tr.append(td1,td2,td3,td4,td5,td6);tbd.append(tr);
+          });
+          tb.append(tbd);tblWrap.append(tb);
+        }
+        recBody.innerHTML='';
+        var tl=topicList.filter(function(x){return !q||x.name.toLowerCase().indexOf(q)>=0;});
+        if(!tl.length)recBody.append(EL('div','s2-empty',topicList.length?'No topics match your search.':'Finish a Step 2 block and your weakest topics will show up here.'));
+        var COLS=['#D9A94E','#4FC79A','#7FB2F0'];
+        tl.forEach(function(x,i){
+          var r=EL('div','s2-rec');var r1=EL('div','r1');r1.append(EL('span',null,x.name),EL('span',null,x.pct+'%'));
+          var tk=EL('div','tk');var f=EL('i');f.style.cssText='width:'+x.pct+'%;background:'+COLS[i%3];tk.append(f);r.append(r1,tk);recBody.append(r);
+        });
+      }
+      if(o.search)o.search.oninput=paint;
+      paint();
+    }catch(e){
+      console.warn('step2 page failed',e);
+      c.innerHTML='';
+      c.append(div({cls:'card',style:{textAlign:'center',padding:'40px 20px'}},[h('div',{style:{fontSize:'16px',marginBottom:'8px'}},['Couldn\u2019t load the Step 2 QBank'])]));
+    }
+  })();
+}
+
+const pages={landing,signup,login,pending,dashboard,study,flashcards,vignette,leaderboard,admin,feynman,theory,notes,about,tutoring,selfassess,selfweek,step2};
 if(!window.activeSessionId||!window.pomPlan){var _ps=localStorage.getItem('pomodoroState');if(_ps){try{var _psp=JSON.parse(_ps);if(_psp.activeSessionId){window.activeSessionId=_psp.activeSessionId;window.sessionStartTime=_psp.sessionStartTime||null;if(!window.pomPlan&&_psp.segStart){var _cfg=_psp.cfg||{};window.pomPlan={topic:_cfg.topic||'General Study',totalSessions:_cfg.sessions||4,workSec:(_cfg.workMins||25)*60,breakSec:(_cfg.breakMins||5)*60,currentCycle:_psp.curSess||1,isBreakMode:_psp.isBreak||false,startedAtTimestamp:_psp.segStart};}}  }catch(e){}}}
 dfAssessUiReset();
 try{
@@ -11720,7 +12007,7 @@ async function fetchEnrolled(completed){
   var ids=rows.map(function(r){return r.user_id;});
   var pr=await sb.from('profiles').select('id,full_name,email').in('id',ids);
   var pmap={};(pr.data||[]).forEach(function(p){pmap[p.id]=p;});
-  return rows.map(function(r){var p=pmap[r.user_id]||{};return{user_id:r.user_id,enrolled_at:r.enrolled_at,completed_at:r.completed_at||null,full_name:p.full_name||'(no name)',email:p.email||''};});
+  return rows.map(function(r){var p=pmap[r.user_id]||{};return{user_id:r.user_id,enrolled_at:r.enrolled_at,completed_at:r.completed_at||null,step:r.step||1,full_name:p.full_name||'(no name)',email:p.email||''};});
 }
 async function fetchPayments(){
   var pr=await sb.from('tutoring_payments').select('*').order('due_date',{ascending:true});
@@ -12248,6 +12535,7 @@ if(!panelIsSuperAdmin&&!panelIsTutor){content.append(h('p',{style:{textAlign:'ce
 content.append(h('h2',{style:{fontFamily:"'Plus Jakarta Sans',sans-serif",fontSize:'22px',marginBottom:'16px'},html:'Tutoring'}));
 
 var tSub='students';
+var tStep=1; // which USMLE step the Test Library / Assessments tabs are showing (1 or 2)
 var subNav=div({style:{display:'flex',gap:'8px',marginBottom:'20px',flexWrap:'wrap'}},[]);
 var stuNavBtn=h('button',{cls:'btn btn-outline',style:{padding:'8px 16px',fontSize:'12px'}},['Students']);
 var libNavBtn=h('button',{cls:'btn btn-outline',style:{padding:'8px 16px',fontSize:'12px'}},['Test Library']);
@@ -12261,6 +12549,16 @@ function paintSub(){
   stuNavBtn.style.background=tSub==='students'?'var(--gold)':'transparent';stuNavBtn.style.color=tSub==='students'?'var(--bg)':'var(--text)';
   assNavBtn.style.background=tSub==='assessments'?'var(--gold)':'transparent';assNavBtn.style.color=tSub==='assessments'?'var(--bg)':'var(--text)';
   boardNavBtn.style.background=tSub==='board'?'var(--gold)':'transparent';boardNavBtn.style.color=tSub==='board'?'var(--bg)':'var(--text)';
+}
+function applyS2Theme(on){dfStep2Css();tBody.classList.toggle('s2-theme',!!on);}
+function stepToggleEl(onPick){
+  var row=div({style:{display:'flex',gap:'6px',marginBottom:'16px'}},[]);
+  [1,2].forEach(function(n){
+    var b=h('button',{cls:'btn btn-outline',style:{padding:'7px 16px',fontSize:'12px',background:tStep===n?'var(--gold)':'transparent',color:tStep===n?'var(--bg)':'var(--text)'}},['Step '+n]);
+    b.onclick=function(){if(tStep===n)return;tStep=n;onPick();};
+    row.append(b);
+  });
+  return row;
 }
 libNavBtn.onclick=function(){tSub='library';paintSub();renderLibrary();};
 stuNavBtn.onclick=function(){tSub='students';paintSub();renderStudents();};
@@ -12373,7 +12671,8 @@ function modeBadgeEl(mode){return h('span',{cls:'mono',style:{fontSize:'10px',le
 /* ===================== LIBRARY VIEW ===================== */
 function renderLibrary(){
   subNav.style.display='flex';
-  tBody.innerHTML='';
+  tBody.innerHTML='';applyS2Theme(tStep===2);
+  tBody.append(stepToggleEl(renderLibrary));
   tBody.append(btn('+ Create New Test','btn-gold',function(){renderCreateTest();},{style:{fontSize:'12px',padding:'8px 16px',marginBottom:'16px'}}));
 
   var FOLDER_ICON='<svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4.2l1.8 2H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>';
@@ -12391,7 +12690,7 @@ function renderLibrary(){
     var name=newFolderInput.value.trim();
     if(!name)return;
     confirmFolderBtn.disabled=true;
-    var ins=await sb.from('tutoring_test_folders').insert({name:name,created_by:S.user.id}).select().single();
+    var ins=await sb.from('tutoring_test_folders').insert({name:name,step:tStep,created_by:S.user.id}).select().single();
     confirmFolderBtn.disabled=false;
     if(ins.error){alert('Could not create folder: '+ins.error.message);return;}
     newFolderInput.value='';addFolderForm.style.display='none';
@@ -12454,12 +12753,12 @@ function renderLibrary(){
     libWrap.innerHTML='';libWrap.append(skelCard([['40%'],['80%']]));
     var tRes=await sb.from('tutoring_tests').select('*').order('created_at',{ascending:false});
     var fRes=await sb.from('tutoring_test_folders').select('*').order('name',{ascending:true});
-    var tests=tRes.data||[];var folders=fRes.data||[];var counts={};
+    var tests=(tRes.data||[]).filter(function(x){return (x.step||1)===tStep;});var folders=(fRes.data||[]).filter(function(x){return (x.step||1)===tStep;});var counts={};
     if(tests.length){var ids=tests.map(function(x){return x.id;});var qc=await sb.from('tutoring_questions').select('test_id').in('test_id',ids);(qc.data||[]).forEach(function(r){counts[r.test_id]=(counts[r.test_id]||0)+1;});}
 
     libWrap.innerHTML='';
-    libWrap.append(h('h3',{style:{fontFamily:"'Plus Jakarta Sans',sans-serif",fontSize:'16px',marginBottom:'12px'},html:'Library ('+tests.length+')'}));
-    if(!tests.length&&!folders.length){libWrap.append(div({cls:'card',style:{textAlign:'center',padding:'30px'}},[h('p',{style:{fontSize:'13px',color:'var(--dim)'},html:'No tests yet. Use \u201c+ Create New Test\u201d above.'})]));return;}
+    libWrap.append(h('h3',{style:{fontFamily:"'Plus Jakarta Sans',sans-serif",fontSize:'16px',marginBottom:'12px'},html:'Step '+tStep+' Library ('+tests.length+')'}));
+    if(!tests.length&&!folders.length){libWrap.append(div({cls:'card',style:{textAlign:'center',padding:'30px'}},[h('p',{style:{fontSize:'13px',color:'var(--dim)'},html:'No Step '+tStep+' tests yet. Use \u201c+ Create New Test\u201d above.'})]));return;}
 
     function renderTestCard(t){
       var card=div({cls:'card',style:{marginBottom:'10px',display:'flex',justifyContent:'space-between',alignItems:'center',gap:'14px',flexWrap:'wrap'}},[]);
@@ -12535,19 +12834,19 @@ function renderLibrary(){
 
 /* ===================== CREATE TEST (upload/parse \u2192 preview \u2192 assign, in one flow) ===================== */
 function renderCreateTest(){
-  tBody.innerHTML='';
+  tBody.innerHTML='';applyS2Theme(tStep===2);
   tBody.append(btn('\u2190 Back to Test Library','btn-outline',function(){renderLibrary();},{style:{fontSize:'11px',padding:'6px 12px',marginBottom:'16px'}}));
 
   var tParsed=[];
   var tMode='timed';
   var upCard=div({cls:'card',style:{marginBottom:'24px'}},[]);
-  upCard.append(h('h3',{style:{fontFamily:"'Plus Jakarta Sans',sans-serif",fontSize:'16px',marginBottom:'14px'},html:'Upload a test'}));
+  upCard.append(h('h3',{style:{fontFamily:"'Plus Jakarta Sans',sans-serif",fontSize:'16px',marginBottom:'14px'},html:'Upload a Step '+tStep+' test'}));
   var tTitle=h('input',{cls:'input',placeholder:'Title \u2014 e.g. Block 1 \u2014 Cardiology Diagnostic',style:{width:'100%',marginBottom:'12px'}});
   var folderLabelRow=div({style:{display:'flex',alignItems:'center',gap:'6px',marginBottom:'6px'}},[h('div',{cls:'mono',style:{fontSize:'10px',color:'var(--muted)',textTransform:'uppercase',letterSpacing:'1px'},html:'Folder (optional)'})]);
   var tFolderSel=h('select',{cls:'input',style:{width:'100%',marginBottom:'12px'}},[h('option',{value:''},['No folder \u2014 leave ungrouped'])]);
   (async function(){
     var fRes=await sb.from('tutoring_test_folders').select('*').order('name',{ascending:true});
-    (fRes.data||[]).forEach(function(f){tFolderSel.append(h('option',{value:f.id},[f.name]));});
+    (fRes.data||[]).filter(function(f){return (f.step||1)===tStep;}).forEach(function(f){tFolderSel.append(h('option',{value:f.id},[f.name]));});
   })();
   var limitWrap=div({style:{display:'block',marginBottom:'12px'}},[]);
   var tLimit=h('input',{cls:'input',type:'number',placeholder:'Time limit (minutes)',value:'15',style:{width:'200px'}});
@@ -12631,7 +12930,7 @@ function renderCreateTest(){
     if(!ok.length){tStatus('Parse a valid question set first.','#ff4444');return;}
     var tl=tMode==='timed'?(parseInt(tLimit.value,10)||null):null;
     saveBtn.disabled=true;tStatus('Saving\u2026','var(--muted)');
-    var ins=await sb.from('tutoring_tests').insert({title:title,mode:tMode,time_limit:tl,folder_id:tFolderSel.value||null,created_by:S.user.id}).select().single();
+    var ins=await sb.from('tutoring_tests').insert({title:title,mode:tMode,time_limit:tl,folder_id:tFolderSel.value||null,step:tStep,created_by:S.user.id}).select().single();
     if(ins.error||!ins.data){tStatus('Could not create test: '+(ins.error&&ins.error.message||'unknown'),'#ff4444');saveBtn.disabled=false;return;}
     var rows=ok.map(function(q){var i=tParsed.indexOf(q);return{test_id:ins.data.id,position:i+1,topic:(q.topic&&q.topic.trim())||title,question:q.question,option_a:q.option_a,option_b:q.option_b,option_c:q.option_c,option_d:q.option_d,option_e:q.option_e,option_f:q.option_f,option_g:q.option_g,option_h:q.option_h,option_i:q.option_i,option_j:q.option_j,option_k:q.option_k,option_l:q.option_l,option_m:q.option_m,option_n:q.option_n,option_o:q.option_o,option_p:q.option_p,option_q:q.option_q,correct_answer:q.correct_answer,explanation:q.explanation,media:tMediaMap[i]||[]};});
     var qins=await sb.from('tutoring_questions').insert(rows);
@@ -12696,7 +12995,8 @@ function openAssessmentVersionPicker(baseTitle,members){
 
 function renderAssessments(){
   subNav.style.display='flex';
-  tBody.innerHTML='';
+  tBody.innerHTML='';applyS2Theme(tStep===2);
+  tBody.append(stepToggleEl(renderAssessments));
   var _topRow=div({style:{display:'flex',gap:'8px',flexWrap:'wrap',marginBottom:'16px'}},[btn('+ Create New Assessment','btn-gold',function(){renderCreateAssessment();},{style:{fontSize:'12px',padding:'8px 16px'}})]);
   tBody.append(_topRow);
   Promise.resolve(sb.rpc('user_is_admin')).then(function(r){var ok=!!(r&&r.data===true);if(ok){_topRow.append(btn('Open Self Assessment portal','btn-outline',function(){go('selfassess');},{style:{fontSize:'12px',padding:'8px 16px'}}));}});
@@ -12706,14 +13006,14 @@ function renderAssessments(){
     listWrap.innerHTML='';listWrap.append(skelCard([['40%'],['80%']]));
     var a=await sb.from('tutoring_assessments').select('*').order('created_at',{ascending:false});
     var saMap={};try{var saR=await sb.from('self_assess_items').select('*');(saR.data||[]).forEach(function(x){saMap[x.assessment_id]=x;});}catch(e){}
-    var assessments=(a.data||[]).filter(function(x){return !x.archived;});
+    var assessments=(a.data||[]).filter(function(x){return !x.archived&&(x.step||1)===tStep;});
     function assessRank(t){var s=(t||'').toLowerCase();var fm=s.match(/final assessment\s*(\d+)?/);if(fm)return 100+(fm[1]?parseInt(fm[1],10):1);var bm=s.match(/block\s*(\d+)/);if(bm)return parseInt(bm[1],10);return 0;}
     assessments=assessments.slice().sort(function(x,y){return assessRank(y.title)-assessRank(x.title);});
     var counts={};
     if(assessments.length){var ids=assessments.map(function(x){return x.id;});var qc=await sb.from('tutoring_assessment_questions').select('assessment_id').in('assessment_id',ids);(qc.data||[]).forEach(function(r){counts[r.assessment_id]=(counts[r.assessment_id]||0)+1;});}
     listWrap.innerHTML='';
-    listWrap.append(h('h3',{style:{fontFamily:"'Plus Jakarta Sans',sans-serif",fontSize:'16px',marginBottom:'12px'},html:'Assessments ('+assessments.length+')'}));
-    if(!assessments.length){listWrap.append(div({cls:'card',style:{textAlign:'center',padding:'30px'}},[h('p',{style:{fontSize:'13px',color:'var(--dim)'},html:'No assessments yet. Use \u201c+ Create New Assessment\u201d above.'})]));return;}
+    listWrap.append(h('h3',{style:{fontFamily:"'Plus Jakarta Sans',sans-serif",fontSize:'16px',marginBottom:'12px'},html:'Step '+tStep+' Assessments ('+assessments.length+')'}));
+    if(!assessments.length){listWrap.append(div({cls:'card',style:{textAlign:'center',padding:'30px'}},[h('p',{style:{fontSize:'13px',color:'var(--dim)'},html:'No Step '+tStep+' assessments yet. Use \u201c+ Create New Assessment\u201d above.'})]));return;}
     function buildAssessCard(a,grouped){
       var card=div({cls:'card',style:{marginBottom:grouped?'6px':'10px',display:'flex',justifyContent:'space-between',alignItems:'center',gap:'14px',flexWrap:'wrap'}},[]);
       var statusPillEl=h('span',{cls:'mono',style:{fontSize:'10px',letterSpacing:'1px',textTransform:'uppercase',color:a.published?'var(--teal)':'var(--gold)',border:'1px solid '+(a.published?'rgba(126,173,168,0.4)':'var(--border)'),borderRadius:'999px',padding:'3px 9px',marginRight:'8px'}},[a.published?'Published':'Draft']);
@@ -12773,7 +13073,7 @@ function renderAssessments(){
 /* ===================== CREATE / EDIT ASSESSMENT (upload/parse \u2192 preview \u2192 assign, in one flow) ===================== */
 function renderCreateAssessment(opts){
   opts=opts||{};
-  tBody.innerHTML='';
+  tBody.innerHTML='';applyS2Theme(tStep===2);
   tBody.append(btn('\u2190 Back to Assessments','btn-outline',function(){renderAssessments();},{style:{fontSize:'11px',padding:'6px 12px',marginBottom:'16px'}}));
 
   var aParsed=[];
@@ -12792,7 +13092,7 @@ function renderCreateAssessment(opts){
     ]);
   }
   var upCard=div({cls:'card',style:{marginBottom:'24px'}},[]);
-  var upCardHeading=h('h3',{style:{fontFamily:"'Plus Jakarta Sans',sans-serif",fontSize:'16px',marginBottom:'14px'},html:'Create an assessment'});
+  var upCardHeading=h('h3',{style:{fontFamily:"'Plus Jakarta Sans',sans-serif",fontSize:'16px',marginBottom:'14px'},html:'Create a Step '+tStep+' assessment'});
   upCard.append(upCardHeading);
   var aTitleLabelRow=fieldLabelRow('Title','Shown to students on their assessment list and results. Keep it short and specific, e.g. "Block 1 Comprehensive Exam".');
   var aTitle=h('input',{cls:'input',placeholder:'Title \u2014 e.g. Block 1 Comprehensive Exam',style:{width:'100%',marginBottom:'12px'}});
@@ -12989,7 +13289,7 @@ function renderCreateAssessment(opts){
       return;
     }
     aStatus('Saving\u2026','var(--muted)');
-    var ins=await sb.from('tutoring_assessments').insert({title:title,mode:aMode,time_limit:tl,block_size:blockSize,break_minutes:breakMinutes,shuffle_questions:aShuffle,published:false,created_by:S.user.id}).select().single();
+    var ins=await sb.from('tutoring_assessments').insert({title:title,mode:aMode,time_limit:tl,block_size:blockSize,break_minutes:breakMinutes,shuffle_questions:aShuffle,published:false,step:tStep,created_by:S.user.id}).select().single();
     if(ins.error||!ins.data){aStatus('Could not create assessment: '+(ins.error&&ins.error.message||'unknown'),'#ff4444');saveBtn.disabled=false;return;}
     var rows=ok.map(function(q){var i=aParsed.indexOf(q);return{assessment_id:ins.data.id,position:i+1,question:q.question,option_a:q.option_a,option_b:q.option_b,option_c:q.option_c,option_d:q.option_d,option_e:q.option_e,option_f:q.option_f,option_g:q.option_g,option_h:q.option_h,option_i:q.option_i,option_j:q.option_j,option_k:q.option_k,option_l:q.option_l,option_m:q.option_m,option_n:q.option_n,option_o:q.option_o,option_p:q.option_p,option_q:q.option_q,correct_answer:q.correct_answer,explanation:q.explanation,media:aMediaMap[i]||[],topic:aTopicMap[i]||'General'};});
     var qins=await sb.from('tutoring_assessment_questions').insert(rows);
@@ -13101,8 +13401,8 @@ function openAssignAssessment(opts){
   assessSel.onchange=function(){refreshAssignList();};
 
   (async function(){
-    var a=await sb.from('tutoring_assessments').select('id,title,mode,published').eq('published',true).eq('archived',false).order('created_at',{ascending:false});
-    (a.data||[]).forEach(function(x){var o=h('option',{value:x.id},[x.title+' \u00b7 '+(x.mode==='timed'?'Timed':'Tutor')]);assessSel.append(o);});
+    var a=await sb.from('tutoring_assessments').select('id,title,mode,published,step').eq('published',true).eq('archived',false).order('created_at',{ascending:false});
+    (a.data||[]).forEach(function(x){var o=h('option',{value:x.id},[(x.step===2?'[Step 2] ':'')+x.title+' \u00b7 '+(x.mode==='timed'?'Timed':'Tutor')]);assessSel.append(o);});
     if(opts.assessmentId){assessSel.value=opts.assessmentId;assessSel.disabled=true;}
     var students=await fetchEnrolled();
     students.forEach(function(s){studentNameMap[s.user_id]=s.full_name;});
@@ -13437,11 +13737,11 @@ function renderResults(){
       var pr=await sb.from('profiles').select('id,full_name,email').in('id',ids);
       (pr.data||[]).forEach(function(p){profileMap[p.id]=p;});
     }
-    var aRes=await sb.from('tutoring_assessments').select('id,title').order('created_at',{ascending:false});
+    var aRes=await sb.from('tutoring_assessments').select('id,title,step').order('created_at',{ascending:false});
     var _ag=aRes.data||[];var _gmap={};
     _ag.forEach(function(a){var g=assessGroupBase(a.title);if(g)(_gmap[g]=_gmap[g]||[]).push(a);});
     Object.keys(_gmap).forEach(function(g){if(_gmap[g].length>1){_groupIds['g:'+g]=_gmap[g].map(function(a){return a.id;});assessFilter.append(h('option',{value:'g:'+g},[assessGroupLabel(_gmap[g][0].title)+' \u2014 all versions']));}});
-    _ag.forEach(function(a){assessFilter.append(h('option',{value:a.id},[a.title]));});
+    _ag.forEach(function(a){assessFilter.append(h('option',{value:a.id},[(a.step===2?'[Step 2] ':'')+a.title]));});
     renderStats();
     renderList();
   })();
@@ -13459,7 +13759,7 @@ function ensureBoardBlinkStyles(){
 function renderScheduleBoard(){
   subNav.style.display='flex';
   ensureBoardBlinkStyles();
-  tBody.innerHTML='';
+  tBody.innerHTML='';applyS2Theme(false);
   var DOW_NAMES_BOARD=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
   function fmtTimeBoard(t){if(!t)return'';try{var parts=String(t).split(':');var hh=parseInt(parts[0],10);var mm=parts[1]||'00';var ap=hh>=12?'PM':'AM';var h12=hh%12;if(h12===0)h12=12;return h12+':'+mm+' '+ap;}catch(e){return'';}}
   function todayStrBoard(){var d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
@@ -13592,7 +13892,7 @@ function renderScheduleBoard(){
 
 function renderStudents(){
   subNav.style.display='flex';
-  tBody.innerHTML='';
+  tBody.innerHTML='';applyS2Theme(false);
   var enrollRow=div({style:{display:'flex',gap:'8px',flexWrap:'wrap',marginBottom:'16px'}},[btn('+ Enroll student','btn-gold',function(){openEnroll();},{style:{fontSize:'12px',padding:'8px 16px'}})]);
   if(panelIsSuperAdmin)enrollRow.append(btn('\u2709 Email tutors','btn-outline',async function(){var ts=await dfFetchTutors();dfEmailModal({title:'Email tutors',pick:true,recipients:ts});},{style:{fontSize:'12px',padding:'8px 16px'}}));
   [].slice.call(enrollRow.children).forEach(function(b){if(b.textContent.indexOf('Email tutors')===0)dfPutNewOn(b);});
@@ -13608,8 +13908,8 @@ function renderStudents(){
     doneWrap.append(h('h3',{style:{fontFamily:"'Plus Jakarta Sans',sans-serif",fontSize:'16px',marginBottom:'12px'},html:'Completed ('+done.length+')'}));
     done.forEach(function(s){
       var card=div({cls:'card',style:{marginBottom:'10px',display:'flex',justifyContent:'space-between',alignItems:'center',gap:'14px',flexWrap:'wrap',opacity:'0.85'}},[]);
-      card.append(div({style:{flex:'1',minWidth:'200px'}},[h('div',{style:{fontSize:'14px',color:'var(--text)',fontWeight:'500'}},[s.full_name]),h('div',{cls:'mono',style:{fontSize:'11px',color:'var(--muted)',marginTop:'2px'}},[s.email+' \u00b7 completed '+new Date(s.completed_at).toLocaleDateString()])]));
-      card.append(btn('Open','btn-outline',function(){openStudent(s);},{style:{fontSize:'10px',padding:'6px 16px'}}));
+      card.append(div({style:{flex:'1',minWidth:'200px'}},[h('div',{style:{fontSize:'14px',color:'var(--text)',fontWeight:'500'}},[s.full_name+(s.step===2?'  \u00b7  Step 2':'')]),h('div',{cls:'mono',style:{fontSize:'11px',color:'var(--muted)',marginTop:'2px'}},[s.email+' \u00b7 completed '+new Date(s.completed_at).toLocaleDateString()])]));
+      card.append(div({style:{display:'flex',gap:'8px',flexWrap:'wrap'}},[btn('Open','btn-outline',function(){openStudent(s);},{style:{fontSize:'10px',padding:'6px 16px'}}),btn('Re-enroll for Step 2','btn-gold',function(){reenrollStep2(s.user_id,s.full_name,function(){renderStudents();});},{style:{fontSize:'10px',padding:'6px 14px'}})]));
       doneWrap.append(card);
     });
   })();
@@ -13622,7 +13922,7 @@ function renderStudents(){
     var apHolders={};
     students.forEach(function(s){
       var card=div({cls:'card',style:{marginBottom:'10px',display:'flex',justifyContent:'space-between',alignItems:'center',gap:'14px',flexWrap:'wrap'}},[]);
-      card.append(div({style:{flex:'1',minWidth:'200px'}},[h('div',{style:{fontSize:'14px',color:'var(--text)',fontWeight:'500'}},[s.full_name]),h('div',{cls:'mono',style:{fontSize:'11px',color:'var(--muted)',marginTop:'2px'}},[s.email+' \u00b7 enrolled '+new Date(s.enrolled_at).toLocaleDateString()])]));
+      card.append(div({style:{flex:'1',minWidth:'200px'}},[h('div',{style:{fontSize:'14px',color:'var(--text)',fontWeight:'500'}},[s.full_name+(s.step===2?'  \u00b7  Step 2':'')]),h('div',{cls:'mono',style:{fontSize:'11px',color:'var(--muted)',marginTop:'2px'}},[s.email+' \u00b7 enrolled '+new Date(s.enrolled_at).toLocaleDateString()])]));
       var btns=div({style:{display:'flex',gap:'6px',flexShrink:'0'}},[]);
       btns.append(btn('Open','btn-outline',function(){openStudent(s);},{style:{fontSize:'10px',padding:'6px 16px'}}));
       card.append(btns);
@@ -13634,17 +13934,28 @@ function renderStudents(){
 }
 
 /* ===================== ENROLL PANEL ===================== */
+async function reenrollStep2(userId,name,done){
+  if(!confirm('Re-enroll '+name+' for Step 2?\n\nThey move to the Step 2 interface. Their Step 1 record, results and completion stay saved and can still be viewed on their Step 1 page. Set up their new class schedule and payments afterwards, as for any new student.'))return;
+  var cur=await sb.from('tutoring_students').select('completed_at').eq('user_id',userId).maybeSingle();
+  var up=await sb.from('tutoring_students').update({active:true,step:2,step1_completed_at:(cur&&cur.data&&cur.data.completed_at)||null,completed_at:null,step2_enrolled_at:new Date().toISOString()}).eq('user_id',userId);
+  if(up.error){alert('Re-enroll failed: '+up.error.message+'\n\nHave you run the Step 2 setup SQL first?');return;}
+  if(done)done();
+}
 function openEnroll(){
-  tBody.innerHTML='';
+  tBody.innerHTML='';applyS2Theme(false);
   tBody.append(btn('\u2190 Back','btn-outline',function(){renderStudents();},{style:{fontSize:'11px',padding:'6px 12px',marginBottom:'16px'}}));
   var card=div({cls:'card'},[]);
   card.append(h('h3',{style:{fontFamily:"'Plus Jakarta Sans',sans-serif",fontSize:'16px',marginBottom:'12px'},html:'Enroll an existing user'}));
   var search=h('input',{cls:'input',placeholder:'Search by name or email',style:{width:'100%',marginBottom:'12px'}});
   var resWrap=div({},[]);
-  var enrolledIds={};
-  card.append(search,resWrap);
+  var enrolledIds={};var completedIds={};var enrollStep=1;
+  var stepRow=div({style:{display:'flex',gap:'8px',alignItems:'center',marginBottom:'12px',flexWrap:'wrap'}},[h('span',{cls:'mono',style:{fontSize:'10px',color:'var(--muted)',textTransform:'uppercase',letterSpacing:'1px',marginRight:'4px'}},['Enroll for'])]);
+  var stepBtns=[1,2].map(function(n){var b=h('button',{cls:'btn btn-outline',style:{padding:'7px 16px',fontSize:'12px'}},['Step '+n]);b.onclick=function(){enrollStep=n;paintEnrollStep();if(search.value.trim().length>=2)doSearch();};stepRow.append(b);return b;});
+  function paintEnrollStep(){stepBtns.forEach(function(b,i){var on=enrollStep===i+1;b.style.background=on?'var(--gold)':'transparent';b.style.color=on?'var(--bg)':'var(--text)';});}
+  paintEnrollStep();
+  card.append(stepRow,search,resWrap);
   tBody.append(card);
-  (async function(){var en=await sb.from('tutoring_students').select('user_id');(en.data||[]).forEach(function(r){enrolledIds[r.user_id]=true;});})();
+  (async function(){var en=await sb.from('tutoring_students').select('user_id,active,completed_at');(en.data||[]).forEach(function(r){if(r.active===false&&r.completed_at)completedIds[r.user_id]=true;else enrolledIds[r.user_id]=true;});})();
   var timer=null;
   function doSearch(){
     var qv=search.value.trim();
@@ -13660,7 +13971,15 @@ function openEnroll(){
       list.forEach(function(p){
         var row=div({cls:'card',style:{marginBottom:'8px',padding:'12px',display:'flex',justifyContent:'space-between',alignItems:'center',gap:'12px',flexWrap:'wrap'}},[]);
         row.append(div({style:{flex:'1',minWidth:'180px'}},[h('div',{style:{fontSize:'13px',color:'var(--text)'}},[p.full_name||'(no name)']),h('div',{cls:'mono',style:{fontSize:'11px',color:'var(--muted)',marginTop:'2px'}},[p.email||''])]));
-        var addBtn=btn('Enroll','btn-gold',async function(){addBtn.disabled=true;var ins=await sb.from('tutoring_students').insert({user_id:p.id,enrolled_by:S.user.id});if(ins.error){alert('Enroll failed: '+ins.error.message);addBtn.disabled=false;return;}enrolledIds[p.id]=true;row.remove();},{style:{fontSize:'10px',padding:'6px 14px',flexShrink:'0'}});
+        var isDone=!!completedIds[p.id];
+        var addBtn=btn(isDone?'Re-enroll for Step 2':'Enroll in Step '+enrollStep,'btn-gold',async function(){
+          if(isDone){await reenrollStep2(p.id,p.full_name||'this student',function(){completedIds[p.id]=false;enrolledIds[p.id]=true;row.remove();});return;}
+          addBtn.disabled=true;
+          var rowIns={user_id:p.id,enrolled_by:S.user.id,step:enrollStep};if(enrollStep===2)rowIns.step2_enrolled_at=new Date().toISOString();
+          var ins=await sb.from('tutoring_students').insert(rowIns);
+          if(ins.error){alert('Enroll failed: '+ins.error.message+(enrollStep===2?'\n\nHave you run the Step 2 setup SQL first?':''));addBtn.disabled=false;return;}
+          enrolledIds[p.id]=true;row.remove();
+        },{style:{fontSize:'10px',padding:'6px 14px',flexShrink:'0'}});
         row.append(addBtn);
         resWrap.append(row);
       });
@@ -13705,8 +14024,8 @@ function openAssign(opts){
   tBody.append(card);
 
   (async function(){
-    var t=await sb.from('tutoring_tests').select('id,title,mode,time_limit').order('created_at',{ascending:false});
-    (t.data||[]).forEach(function(x){var o=h('option',{value:x.id},[x.title+' \u00b7 '+(x.mode==='timed'?'Timed':'Tutor')]);testSel.append(o);});
+    var t=await sb.from('tutoring_tests').select('id,title,mode,time_limit,step').order('created_at',{ascending:false});
+    (t.data||[]).forEach(function(x){var o=h('option',{value:x.id},[(x.step===2?'[Step 2] ':'')+x.title+' \u00b7 '+(x.mode==='timed'?'Timed':'Tutor')]);testSel.append(o);});
     if(opts.testId){testSel.value=opts.testId;testSel.disabled=true;}
     var students=await fetchEnrolled();
     studWrap.innerHTML='';
@@ -13747,7 +14066,7 @@ function adminSection(title,startOpen,isNew){
 function openStudent(s){
   window.scrollTo({top:0,behavior:'instant'});
   subNav.style.display='none';
-  tBody.innerHTML='';
+  tBody.innerHTML='';applyS2Theme(s.step===2);
   tBody.append(btn('\u2190 Back','btn-outline',function(){renderStudents();},{style:{fontSize:'11px',padding:'6px 12px',marginBottom:'16px'}}));
   var head=div({style:{display:'flex',justifyContent:'space-between',alignItems:'flex-start',gap:'12px',flexWrap:'wrap',marginBottom:'16px'}},[]);
   head.append(div({},[h('div',{style:{fontFamily:'Georgia,serif',fontSize:'22px',color:'var(--text)'}},[s.full_name]),h('div',{cls:'mono',style:{fontSize:'11px',color:'var(--muted)',marginTop:'4px'}},[s.email+' \u00b7 enrolled '+new Date(s.enrolled_at).toLocaleDateString()])]));
@@ -13786,6 +14105,7 @@ function openStudent(s){
   }
   if(s.completed_at){
     headBtns.append(h('span',{cls:'mono',style:{fontSize:'10px',color:'var(--teal)',letterSpacing:'1px',textTransform:'uppercase',alignSelf:'center'}},['Completed '+new Date(s.completed_at).toLocaleDateString()]));
+    headBtns.append(btn('Re-enroll for Step 2','btn-gold',function(){reenrollStep2(s.user_id,s.full_name,function(){renderStudents();});},{style:{fontSize:'10px',padding:'6px 12px'}}));
   }else{
     headBtns.append(btn('Tutoring complete','btn-gold',async function(){
       if(!confirm('Mark '+s.full_name+' as having completed the Deo Fortis tutoring program?\n\nTheir profile will be archived, their class slots stopped, and they will be emailed a congratulations with their daily test average and every assessment score. This cannot be undone from here.'))return;
@@ -14672,12 +14992,20 @@ function openStudent(s){
       t.append(iconDiv,h('div',{style:{fontFamily:"'Plus Jakarta Sans',sans-serif",fontSize:'22px',fontWeight:'700',color:'var(--text)'}},[String(count)]),h('div',{style:{fontSize:'12px',color:'var(--muted)',marginTop:'2px'}},[label]));
       return t;
     }
+    function showStep2QbankPage(){
+      var listWrap=subPageHeader('Step 2 QBank');
+      dfStep2Css();
+      var wrapS2=div({cls:'s2-root',style:{minHeight:'0',borderRadius:'14px',padding:'22px',display:'block'}},[]);
+      listWrap.append(wrapS2);
+      dfStep2Qbank(wrapS2,{uid:s.user_id,readonly:true});
+    }
     quickLinksGrid.append(
       quickTile(ICONS.file,'Assigned Tests',assigns.length,showAssignedTestsPage),
       quickTile(ICONS.chart,'Results History',results.length,showResultsHistoryPage),
       quickTile(ICONS.target,'Assessment Results',assessResults.length,showAssessmentResultsPage),
       quickTile(ICONS.puzzle,'Q-Bank History',qbankResults.length,showQBankHistoryPage)
     );
+    if(s.step===2)quickLinksGrid.append(quickTile(ICONS.chart,'Step 2 QBank','\u2192',showStep2QbankPage));
     body.append(quickLinksGrid);
 
     function showAdminReview(result){
