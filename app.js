@@ -7170,6 +7170,7 @@ function dfSaGlowCss(){
   document.head.appendChild(st);
 }
 window.dfSaGlowCss=dfSaGlowCss;
+window.dfStep2Css=dfStep2Css;window.dfStep2Qbank=dfStep2Qbank; // used by the tutor panel, which is outside render()
 // Public page (no login). It reuses the Tutoring Wing exam screen in "guest mode".
 function selfassess(){
   window.DF_SELFASSESS=true;
