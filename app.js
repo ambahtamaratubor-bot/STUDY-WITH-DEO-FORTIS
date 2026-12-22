@@ -12002,6 +12002,10 @@ try{var _mb=await sb.rpc('my_mgmt_earnings');panelHasBonus=!!(_mb&&_mb.data&&_mb
 if(panelHasBonus&&!panelIsSuperAdmin&&!tabDefs.some(function(t){return t[0]==='earnings';}))tabDefs.push(['earnings','My Earnings']);
 if(!panelIsSuperAdmin){var _bi=tabDefs.findIndex(function(t){return t[0]==='mgmtbonus';});if(_bi>-1)tabDefs.splice(_bi,1);}
 if(panelIsSuperAdmin&&!panelIsTutor&&!panelHasBonus){var _ei=tabDefs.findIndex(function(t){return t[0]==='earnings';});if(_ei>-1)tabDefs.splice(_ei,1);}
+// Supervisor tab: team supervisors (any role) and the super admin
+var panelIsSup=panelIsSuperAdmin;
+if(!panelIsSup){try{var _sv=await sb.rpc('df_is_supervisor');panelIsSup=!!(_sv&&_sv.data===true);}catch(e){}}
+if(panelIsSup)tabDefs.push(['supervisor','Supervisor']);
 tabDefs.forEach(([id,label])=>{
 const tb=h('button',{cls:'tab-btn'+(id===curTab?' active':''),html:label});
 tb.onclick=()=>{curTab=id;loadTab(id);};
@@ -12023,7 +12027,7 @@ function setActiveTab(tabId){
   });
 }
 
-const tabIconMap={settings:ICONS.target,users:ICONS.layers,recalls:ICONS.pencil,flashcards:ICONS.book,questions:ICONS.question,testimonials:ICONS.star,packages:ICONS.zap,bookings:ICONS.mail,meetings:ICONS.mail,payouts:ICONS.chart,earnings:ICONS.chart,mgmtbonus:ICONS.target,feynman:ICONS.brain};
+const tabIconMap={settings:ICONS.target,users:ICONS.layers,recalls:ICONS.pencil,flashcards:ICONS.book,questions:ICONS.question,testimonials:ICONS.star,packages:ICONS.zap,bookings:ICONS.mail,meetings:ICONS.mail,supervisor:ICONS.layers,payouts:ICONS.chart,earnings:ICONS.chart,mgmtbonus:ICONS.target,feynman:ICONS.brain};
 
 // Build sidebar
 const sidebar=div({cls:'df-admin-sidebar',style:{width:'220px',flexShrink:'0',background:'var(--card)',borderRight:'1px solid var(--border)',minHeight:'calc(100vh - 57px)',overflowY:'auto',position:'sticky',top:'57px',paddingTop:'8px'}});
@@ -16074,6 +16078,7 @@ subCard.append(actions);rCard.append(subCard);
 content.append(rCard);
 })();
 }
+if(tab==='supervisor'){await dfRenderSupervisorTab(content,panelIsSuperAdmin);return;}
 if(tab==='meetings'){
 await dfFortisMeetings(content);
 return;
@@ -17717,6 +17722,164 @@ var DF_RECALL_COLS='id,user_id,user_name,user_email,topic,style,details,status,c
 var DF_REPORT_RATINGS=['Excellent','Good','Average','Struggling'];
 // Monthly student report form. Shared by the student page and by the tutor lock screen
 // (which passes a higher zIndex so the form sits above the lock). s needs {user_id, full_name}.
+// ---- SUPERVISOR TAB (added) ----
+var DF_STATUS={
+  green:{label:'Doing well',glow:'0 0 0 1px #3fc79a, 0 0 12px 1px rgba(63,199,154,.35)'},
+  amber:{label:'Needs attention',glow:'0 0 0 1px #ffb020, 0 0 16px 2px rgba(255,176,32,.5)'},
+  red:{label:'Urgent concern',glow:'0 0 0 1px #ff5a48, 0 0 16px 2px rgba(255,90,72,.55)'}
+};
+function dfWorstStatus(flags){
+  var c=(flags||[]).map(function(f){return f.colour;});
+  return c.indexOf('red')>-1?'red':c.indexOf('amber')>-1?'amber':'green';
+}
+function dfSupBtn(text,cls,fn){return btn(text,cls,fn,{style:{fontSize:'12px',padding:'7px 14px'}});}
+function dfSupHead(text){return h('h3',{style:{fontFamily:"'Plus Jakarta Sans',sans-serif",fontSize:'15px',margin:'22px 0 10px'}},[text]);}
+function dfSupNote(text){return h('div',{style:{fontSize:'13px',color:'var(--dim)',margin:'4px 0'}},[text]);}
+function dfSupCard(kids,glow){return div({style:{background:'var(--card)',border:'1px solid var(--border)',borderRadius:'8px',padding:'14px',marginBottom:'12px',boxShadow:glow||'none'}},kids);}
+
+async function dfRenderSupervisorTab(box,isSuper){
+  box.innerHTML='';
+  var wrap=div({style:{padding:'20px 16px',maxWidth:'900px'}},[h('h2',{style:{fontFamily:"'Plus Jakarta Sans',sans-serif",fontSize:'20px',marginBottom:'6px'}},['Supervisor'])]);
+  box.append(wrap);
+  var loading=dfSupNote('Loading\u2026');wrap.append(loading);
+  var res=await Promise.all([sb.rpc('supervisor_overview'),sb.rpc('supervisor_assessment_locks'),sb.from('block_plans').select('*').order('uploaded_at',{ascending:false}).limit(60)]);
+  loading.remove();
+  if(res[0].error){wrap.append(dfSupNote('Could not load: '+res[0].error.message));return;}
+  var tutors=(res[0].data&&res[0].data.tutors)||[];
+  var locks=res[1].data||[];
+  var tutorName={};tutors.forEach(function(t){tutorName[t.id]=t.name;});
+  var plans=(res[2].data||[]).filter(function(p){return tutorName[p.tutor_id];});
+  var again=function(){dfRenderSupervisorTab(box,isSuper);};
+
+  var students=0,urgent=[],attention=[];
+  tutors.forEach(function(t){t.students.forEach(function(st){
+    students++;var w=dfWorstStatus(st.flags);
+    if(w==='red')urgent.push({t:t,s:st});else if(w==='amber')attention.push({t:t,s:st});
+  });});
+  wrap.append(div({style:{display:'flex',flexWrap:'wrap',gap:'12px',margin:'10px 0'}},[
+    ['Tutors',tutors.length],['Students',students],['Needs follow-up',urgent.length+attention.length],['Assessment locks',locks.length]
+  ].map(function(x){return div({style:{flex:'1 1 120px',background:'var(--card)',border:'1px solid var(--border)',borderRadius:'8px',padding:'12px'}},[
+    h('div',{style:{fontSize:'22px',fontWeight:'700'}},[String(x[1])]),h('div',{style:{fontSize:'12px',color:'var(--dim)'}},[x[0]])]);})));
+
+  function studentCard(st,t){
+    var w=dfWorstStatus(st.flags);
+    var kids=[h('div',{style:{fontWeight:'600',fontSize:'14px'}},[st.name]),h('div',{style:{fontSize:'12px',color:'var(--dim)'}},['Tutor: '+t.name])];
+    (st.flags||[]).forEach(function(f){kids.push(h('div',{style:{fontSize:'13px',marginTop:'6px'}},[f.reason||DF_STATUS[f.colour].label]));});
+    var r=st.report,more=[];
+    (st.scores||[]).forEach(function(x){more.push(dfSupNote((x.title||'Assessment')+': '+x.score+'/'+x.total+' ('+Math.round(100*x.score/x.total)+'%)'));});
+    if(r){
+      [['Report month',String(r.report_month).slice(0,7)],['Progress',r.progress_rating],['Daily test trend',r.daily_test_trend],['Block assessments',r.block_assessment_notes],['Strengths',r.strengths],['Weaknesses',r.weaknesses],['Study habits',r.study_habits],['Personal factors',r.personal_factors],['Handoff notes',r.handoff_notes]]
+        .forEach(function(p){if(p[1])more.push(h('div',{style:{fontSize:'13px',margin:'6px 0',whiteSpace:'pre-wrap'}},[h('strong',{},[p[0]+': ']),String(p[1])]));});
+    }else more.push(dfSupNote('No monthly report yet.'));
+    kids.push(h('details',{style:{marginTop:'8px'}},[h('summary',{style:{cursor:'pointer',fontSize:'12px',color:'var(--gold)'}},['Report and recent scores'])].concat(more)));
+    if(w!=='green'){
+      var note=h('textarea',{cls:'input',rows:'2',placeholder:'What was done to resolve this?',style:{width:'100%',color:'var(--text)',resize:'vertical'}});
+      var msg=dfSupNote('');
+      var form=div({style:{display:'none',marginTop:'8px'}},[note,msg,dfSupBtn('Save resolution','btn-gold',async function(){
+        if(note.value.trim().length<3){msg.textContent='Write how it was resolved.';return;}
+        var u=await sb.rpc('resolve_student_flags',{p_student:st.id,p_note:note.value.trim()});
+        if(u.error){msg.textContent='Failed: '+u.error.message;return;}
+        again();
+      })]);
+      kids.push(div({style:{marginTop:'10px'}},[dfSupBtn('Record resolution','btn-outline',function(){form.style.display=form.style.display==='none'?'block':'none';})]),form);
+    }
+    var card=dfSupCard(kids,DF_STATUS[w].glow);
+    card.setAttribute('aria-label',st.name+': '+DF_STATUS[w].label);
+    return card;
+  }
+
+  wrap.append(dfSupHead('Needs follow-up'));
+  if(!urgent.length&&!attention.length)wrap.append(dfSupNote('Nothing waiting for follow-up.'));
+  urgent.concat(attention).forEach(function(x){wrap.append(studentCard(x.s,x.t));});
+
+  // Assessment follow-ups: open locks, waive plan, uploaded plans
+  wrap.append(dfSupHead('Assessment follow-ups'));
+  if(res[1].error)wrap.append(dfSupNote('Could not load locks: '+res[1].error.message));
+  else if(!locks.length)wrap.append(dfSupNote('No open assessment locks.'));
+  locks.forEach(function(l){
+    var isPlan=l.lock_type==='plan';
+    var msg=dfSupNote('');
+    wrap.append(dfSupCard([
+      h('div',{style:{fontWeight:'600',fontSize:'14px'}},[l.tutor_name+' \u2014 '+l.student_name]),
+      dfSupNote(l.assessment_title+': '+l.score+'/'+l.total+' ('+Math.round(l.pct)+'%). '+(isPlan?'Next-block plan not yet uploaded.':'Below the pass mark, waiting for remediation.')),
+      msg,
+      dfSupBtn(isPlan?'Waive the plan':'Release tutor','btn-outline',async function(){
+        var note=prompt(isPlan?'Why is the plan being waived?':'Note on the remediation agreed with the tutor:');
+        if(note===null)return;
+        if(note.trim().length<3){msg.textContent='A short note is needed.';return;}
+        var u=await sb.rpc('supervisor_release_lock',{p_result:l.result_id,p_tutor:l.tutor_id,p_note:note.trim()});
+        if(u.error){msg.textContent='Failed: '+u.error.message;return;}
+        again();
+      })
+    ]));
+  });
+  if(plans.length){
+    var names=await dfNamesFor(plans.map(function(p){return p.student_id;}));
+    var d=h('details',{},[h('summary',{style:{cursor:'pointer',fontSize:'13px',color:'var(--gold)',margin:'8px 0'}},['Uploaded plans ('+plans.length+')'])]);
+    plans.forEach(function(p){
+      var msg=dfSupNote('');
+      d.append(dfSupCard([
+        h('div',{style:{fontWeight:'600',fontSize:'13px'}},[(tutorName[p.tutor_id]||'Tutor')+' \u2014 '+(names[p.student_id]||'Student')]),
+        dfSupNote([p.block_label,p.plan_start&&p.plan_end?p.plan_start+' to '+p.plan_end:'',p.notes].filter(Boolean).join(' \u00b7 ')),
+        msg,
+        p.file_path?dfSupBtn('Open plan','btn-outline',async function(){
+          var w=window.open('','_blank');
+          var u=await sb.storage.from('block-plans').createSignedUrl(p.file_path,300);
+          if(u.error){if(w)w.close();msg.textContent='Failed: '+u.error.message;return;}
+          if(w)w.location.href=u.data.signedUrl;else window.location.href=u.data.signedUrl;
+        }):null
+      ]));
+    });
+    wrap.append(d);
+  }
+
+  wrap.append(dfSupHead('Tutors and their students'));
+  if(!tutors.length)wrap.append(dfSupNote('No tutors in your team yet.'));
+  tutors.forEach(function(t){
+    var d=h('details',{style:{marginBottom:'10px'}},[h('summary',{style:{cursor:'pointer',fontWeight:'600',fontSize:'14px',padding:'8px 2px'}},[t.name+' ('+t.students.length+')'])]);
+    var inner=div({style:{padding:'8px 4px'}},t.students.map(function(st){return studentCard(st,t);}));
+    if(!t.students.length)inner.append(dfSupNote('No students on this tutor\u2019s class timetable.'));
+    d.append(inner);wrap.append(d);
+  });
+
+  if(isSuper){var teamsBox=div({},[]);wrap.append(dfSupHead('Teams'),teamsBox);dfRenderTeams(teamsBox,again);}
+}
+
+// Super admin only (the database refuses changes from anyone else)
+async function dfRenderTeams(box,onChange){
+  var res=await Promise.all([sb.from('supervision_teams').select('*').order('id'),sb.from('supervision_team_tutors').select('*'),sb.from('admin_roles').select('user_id,role,is_tutor')]);
+  if(res[0].error){box.append(dfSupNote('Could not load teams: '+res[0].error.message));return;}
+  var teams=res[0].data||[],members=res[1].data||[],staff=res[2].data||[];
+  var names=await dfNamesFor(staff.map(function(x){return x.user_id;}));
+  var byName=function(a,b){return String(names[a]).localeCompare(String(names[b]));};
+  var staffIds=staff.map(function(x){return x.user_id;}).sort(byName);
+  var taken=members.map(function(m){return m.tutor_id;});
+  var free=staff.filter(function(x){return x.is_tutor&&taken.indexOf(x.user_id)===-1;}).map(function(x){return x.user_id;}).sort(byName);
+  var msg=dfSupNote('');box.append(msg);
+  async function done(q){var u=await q;if(u.error){msg.textContent='Failed: '+u.error.message;return;}onChange();}
+  function select(first,ids,value){
+    var el=h('select',{cls:'input',style:{color:'var(--text)',width:'100%'}},[h('option',{value:''},[first])].concat(ids.map(function(i){return h('option',{value:i},[names[i]||'(no name)']);})));
+    el.value=value||'';return el;
+  }
+  teams.forEach(function(team){
+    var sup=select('No supervisor',staffIds,team.supervisor_id);
+    sup.onchange=function(){done(sb.from('supervision_teams').update({supervisor_id:sup.value||null}).eq('id',team.id));};
+    var mine=members.filter(function(m){return m.team_id===team.id;}).map(function(m){return m.tutor_id;}).sort(byName);
+    var add=select('Add a tutor\u2026',free,'');
+    add.onchange=function(){if(add.value)done(sb.from('supervision_team_tutors').insert({tutor_id:add.value,team_id:team.id}));};
+    box.append(dfSupCard([
+      h('div',{style:{fontWeight:'700',marginBottom:'8px'}},[team.name]),
+      lbl('Supervisor'),sup,
+      div({style:{margin:'10px 0'}},mine.map(function(id){return div({style:{display:'flex',justifyContent:'space-between',alignItems:'center',gap:'8px',padding:'4px 0'}},[
+        h('span',{style:{fontSize:'13px'}},[names[id]||'(no name)']),
+        dfSupBtn('Remove','btn-outline',function(){if(confirm('Remove '+(names[id]||'this tutor')+' from '+team.name+'?'))done(sb.from('supervision_team_tutors').delete().eq('tutor_id',id));})
+      ]);})),
+      add
+    ]));
+  });
+}
+// ---- END SUPERVISOR TAB ----
+
 function dfReportFormModal(s,existing,opts){
   opts=opts||{};
   var overlay=div({style:{position:'fixed',top:'0',left:'0',width:'100%',height:'100%',background:'rgba(0,0,0,0.72)',zIndex:String(opts.zIndex||2100),display:'flex',alignItems:'flex-start',justifyContent:'center',overflowY:'auto',padding:'32px 16px',boxSizing:'border-box'}},[]);
@@ -17776,6 +17939,10 @@ function dfReportFormModal(s,existing,opts){
     field('7. Personal/circumstantial factors',personalTa),
     field('8. Handoff notes \u2014 what should the next tutor know (minimum '+HANDOFF_MIN+' characters, no maximum)',div({},[handoffTa,handoffCounter]))
   );
+  var statusSel=h('select',{cls:'input',style:Object.assign({width:'100%'},FIELD_TEXT_STYLE)},[h('option',{value:''},['No change'])].concat(['green','amber','red'].map(function(k){return h('option',{value:k},[DF_STATUS[k].label]);})));
+  var statusWhy=h('input',{cls:'input',placeholder:'Reason (needed unless doing well)',style:Object.assign({width:'100%',marginTop:'8px'},FIELD_TEXT_STYLE)});
+  statusSel.addEventListener('change',function(){statusSel.style.boxShadow=statusSel.value?DF_STATUS[statusSel.value].glow:'none';});
+  modal.append(field('Student status for the supervisor',div({},[statusSel,statusWhy])));
   var formSt=div({style:{fontSize:'11px',marginBottom:'10px',display:'none'}},[]);
   var saveBtn=btn(existing?'Save Changes':'Save Report','btn-gold',async function(){
     var missing=[];
@@ -17788,6 +17955,7 @@ function dfReportFormModal(s,existing,opts){
     if(!habitsTa.value.trim())missing.push('Study habits/consistency');
     if(!personalTa.value.trim())missing.push('Personal/circumstantial factors');
     if(handoffTa.value.trim().length<HANDOFF_MIN)missing.push('Handoff notes (needs at least '+HANDOFF_MIN+' characters \u2014 currently '+handoffTa.value.trim().length+')');
+    if(statusSel.value&&statusSel.value!=='green'&&statusWhy.value.trim().length<3)missing.push('Reason for the student status');
     if(missing.length){
       formSt.textContent='Please complete: '+missing.join('; ');
       formSt.style.color='#ff4444';formSt.style.display='block';
@@ -17803,6 +17971,10 @@ function dfReportFormModal(s,existing,opts){
     var res=existing?await sb.from('tutoring_monthly_reports').update(payload).eq('id',existing.id):await sb.from('tutoring_monthly_reports').insert(payload);
     saveBtn.disabled=false;
     if(res.error){formSt.textContent='Failed: '+res.error.message;formSt.style.color='#ff4444';formSt.style.display='block';return;}
+    if(statusSel.value){
+      var fl=await sb.rpc('set_student_flag',{p_student:s.user_id,p_colour:statusSel.value,p_reason:statusWhy.value.trim()});
+      if(fl.error)alert('The report was saved, but the student status was not: '+fl.error.message);
+    }
     overlay.remove();
     if(opts.onSaved)opts.onSaved();
   },{style:{fontSize:'12px',padding:'8px 16px'}});
