@@ -43,10 +43,10 @@
         .find(t => MediaRecorder.isTypeSupported(t));
       this.media = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 250000, audioBitsPerSecond: 48000 });
       this.title = title; this.type = type; this.writes = Promise.resolve();
-      const id = Date.now();
+      const id = this.id = Date.now();
       this.media.ondataavailable = e => {
         if (!e.data.size) return;
-        this.writes = this.writes.then(() => store('readwrite', s => s.add({ id, title, type, blob: e.data })))
+        this.writes = this.writes.then(() => store('readwrite', s => s.add({ id, title, type, at: Date.now(), blob: e.data })))
           .catch(err => console.error('Could not keep a recording piece', err));
       };
       this.media.start(10000);
@@ -94,8 +94,8 @@
     }
 
     // Saves everything kept on this device, one file per recording, then clears it.
-    static async saveAll() {
-      const pieces = await store('readonly', s => s.getAll()) || [];
+    static async saveAll(only) {
+      const pieces = (await store('readonly', s => s.getAll()) || []).filter(p => !only || p.id === only);
       const groups = new Map();
       for (const p of pieces) (groups.get(p.id) || groups.set(p.id, []).get(p.id)).push(p);
       for (const [id, list] of groups) {
@@ -107,6 +107,16 @@
         document.body.append(a); a.click(); a.remove();
       }
       return groups.size;
+    }
+    // Kept pieces with their keys, all of them or one recording's.
+    static async pieces(id) {
+      let keys;
+      const values = await store('readonly', s => { keys = s.getAllKeys(); return s.getAll(); }) || [];
+      return values.map((v, i) => Object.assign({ key: keys.result[i] }, v)).filter(v => !id || v.id === id);
+    }
+    static async remove(id) {
+      const mine = await this.pieces(id);
+      await store('readwrite', s => { mine.forEach(p => s.delete(p.key)); });
     }
     static clear() { return store('readwrite', s => s.clear()); }
     static async pending() { return (await store('readonly', s => s.count())) || 0; }

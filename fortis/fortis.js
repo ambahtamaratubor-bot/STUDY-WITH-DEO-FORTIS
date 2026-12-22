@@ -14,7 +14,10 @@
   const meeting = q.get('meet') === '1' || preset === 'team';
   if (preset) document.querySelector('fieldset').hidden = true;
   if (meeting) $('joinBtn').textContent = 'Join meeting';
-  Rec.pending().then(n => { $('recover').hidden = !n; });
+  const Up = window.FortisUpload;
+  let upTimer;
+  // Finish any class upload that was cut off, then offer whatever is still only on this device.
+  (Up ? Up.resume().catch(() => 0) : Promise.resolve(0)).then(() => Rec.pending()).then(n => { if ($('recover')) $('recover').hidden = !n; });
   $('recoverSave').onclick = async () => { await Rec.saveAll(); $('recoverDrop').textContent = 'Delete the copy on this device'; };
   $('recoverDrop').onclick = async () => { if (confirm('Delete the recording kept on this device?')) { await Rec.clear(); $('recover').hidden = true; } };
 
@@ -174,6 +177,9 @@
     try {
       recorder = new Rec(scene);
       await recorder.start('Room ' + roomName);
+      const id = recorder.id;
+      clearInterval(upTimer);
+      if (Up) upTimer = setInterval(() => Up.push(id, false).then(() => { if (Up.problem()) banner('Recording is not uploading: ' + Up.problem() + '. It is being kept on this device.'); }), 30000);
       showRec(true); send({ t: 'rec', on: true });
     } catch (err) { console.error(err); stoppedByHand = true; banner('Recording failed to start: ' + err.message, true); }
     recBusy = false;
@@ -181,11 +187,15 @@
   function showRec(on) { if (!$('rec')) return; $('rec').hidden = !on; }
   async function stopRecording() {
     if (!recorder?.active) return;
+    clearInterval(upTimer);
     await recorder.stop(); showRec(false); send({ t: 'rec', on: false })?.catch?.(() => {});
-    await Rec.saveAll();
+    // Classes go to the site. Team meetings, or a failed upload, are saved to this device instead.
+    const uploaded = Up ? await Up.push(recorder.id, true) : false;
+    if (!uploaded) await Rec.saveAll(recorder.id);
+    return uploaded;
   }
   $('recBtn').onclick = async () => {
-    if (recorder?.active) { stoppedByHand = true; await stopRecording(); banner('Recording saved to this device'); }
+    if (recorder?.active) { stoppedByHand = true; banner('Saving recording…', true); banner(await stopRecording() ? 'Recording uploaded' : 'Recording saved to this device'); }
     else { stoppedByHand = false; await startRecording(); }
     autoRecord();
   };
@@ -314,6 +324,7 @@
   async function finish(message) {
     if (finishing) return; finishing = true;
     clearInterval(tick); clearInterval(repaint);
+    if (recorder?.active) { $('banner').textContent = 'Saving the recording. Keep this page open…'; $('banner').hidden = false; }
     try { await stopRecording(); } catch (err) { console.error(err); }
     try { await room.disconnect(); } catch {}
     document.body.innerHTML = '';
