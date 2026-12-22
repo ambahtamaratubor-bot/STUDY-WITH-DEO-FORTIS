@@ -459,6 +459,84 @@ function buildJoinWidget(getLink1,getLink2){
   wrap.append(joinBtn,backupSel);
   return wrap;
 }
+// ═══════════════════════════ FORTIS CLASSROOM (added) ═══════════════════════════
+// Fortis is the separate meeting app in the /fortis/ folder of this site. The Join Your Class Now
+// button above is unchanged; this adds a second button under it.
+var DF_FORTIS_PATH='/fortis/';
+// Every student has a permanent room worked out from their account ID, so new students get one too.
+function dfFortisRoom(studentId){return 'S-'+String(studentId||'').replace(/-/g,'').slice(0,10).toUpperCase();}
+function dfFortisUrl(params){return location.origin+DF_FORTIS_PATH+'#'+new URLSearchParams(params).toString();}
+function dfFortisJoin(studentId,role){
+  var code=dfFortisRoom(studentId);
+  var b=h('button',{cls:'btn btn-outline',style:{padding:'7px 14px',fontSize:'11px',fontWeight:'700',borderRadius:'999px',color:'var(--gold)',borderColor:'var(--gold)'}},['\u25b8 Join Fortis Classroom']);
+  b.onclick=function(){
+    var p={room:code,role:role};
+    var name=S.profile&&S.profile.full_name;if(name)p.name=name;
+    window.open(dfFortisUrl(p),'_blank');
+  };
+  return div({style:{display:'flex',flexDirection:'column',gap:'4px',alignItems:'flex-start',marginTop:'8px'}},[b,h('span',{cls:'mono',style:{fontSize:'10px',color:'var(--muted)'}},['Room '+code])]);
+}
+// Team meetings: pick a room, pick people, send the invite through the platform mailbox and email.
+var DF_FORTIS_ROOMS=['Main Meeting Room','Management','Tutors','Training','Other'];
+async function dfFortisMeetings(content){
+  content.innerHTML='';
+  var card=div({cls:'card',style:{maxWidth:'640px'}},[]);content.append(card);
+  card.append(h('h3',{style:{fontFamily:"'Plus Jakarta Sans',sans-serif",fontSize:'18px',margin:'0 0 4px'}},['Team meetings']),
+    h('p',{style:{fontSize:'13px',color:'var(--muted)',margin:'0 0 14px'}},['Choose a room, invite the team, then start the meeting.']));
+  var roomSel=h('select',{cls:'input'},DF_FORTIS_ROOMS.map(function(r){return h('option',{value:r},[r]);}));
+  var other=inp('Name your room','text','');other.style.display='none';other.style.marginTop='8px';
+  roomSel.onchange=function(){other.style.display=roomSel.value==='Other'?'block':'none';};
+  var title=inp('Meeting title','text','Team meeting');
+  var when=inp('','datetime-local','');
+  var listBox=div({style:{maxHeight:'240px',overflowY:'auto',border:'1px solid var(--border)',borderRadius:'4px',padding:'4px 10px'}},[h('p',{style:{fontSize:'12px',color:'var(--dim)'}},['Loading the team\u2026'])]);
+  var note=div({style:{fontSize:'12px',color:'#ff4444',marginTop:'8px'}},[]);
+  var people=[];
+  function roomName(){return roomSel.value==='Other'?other.value.trim():roomSel.value;}
+  function code(){var r=roomName();return r?'Team-'+r.replace(/[^A-Za-z0-9]+/g,'-').slice(0,30):'';}
+  function start(){
+    note.textContent='';
+    if(!code()){note.textContent='Name your room first.';return;}
+    var p={room:code(),role:'tutor',meet:'1'};
+    var name=S.profile&&S.profile.full_name;if(name)p.name=name;
+    window.open(dfFortisUrl(p),'_blank');
+  }
+  function invite(){
+    note.textContent='';
+    if(!code()){note.textContent='Name your room first.';return;}
+    var picked=people.filter(function(x){return x.cb.checked;});
+    if(!picked.length){note.textContent='Choose at least one team member.';return;}
+    var t=title.value.trim()||'Team meeting';
+    var whenText=when.value?new Date(when.value).toLocaleString(undefined,{weekday:'long',day:'numeric',month:'long',hour:'numeric',minute:'2-digit',timeZoneName:'short'}):'';
+    dfMailCompose({title:'Invite to meeting',mode:'fixed',recipients:picked.map(function(x){return{id:x.id,name:x.name};}),
+      subject:'Meeting invite: '+t+(whenText?' \u00b7 '+whenText:''),
+      body:'Hello,\n\nYou are invited to "'+t+'".\nRoom: '+roomName()+'\n'+(whenText?'When: '+whenText+'\n':'')+'\nJoin here:\n'+dfFortisUrl({room:code(),role:'team'})+'\n\nDeo Fortis'});
+  }
+  var allBtn=btn('Select none','btn-outline',function(){
+    var on=people.some(function(x){return !x.cb.checked;});
+    people.forEach(function(x){x.cb.checked=on;});allBtn.textContent=on?'Select none':'Select all';
+  },{style:{fontSize:'11px',padding:'6px 10px',marginBottom:'6px'}});
+  card.append(lbl('Room'),roomSel,other,
+    div({style:{marginTop:'10px'}},[lbl('Title'),title]),
+    div({style:{marginTop:'10px'}},[lbl('Date and time (optional)'),when]),
+    div({style:{marginTop:'10px'}},[lbl('Team members'),allBtn,listBox]),note,
+    div({style:{display:'flex',gap:'10px',flexWrap:'wrap',marginTop:'14px'}},[
+      btn('Invite team members','btn-gold',invite,{style:{fontSize:'12px',padding:'9px 16px'}}),
+      btn('Start meeting','btn-outline',start,{style:{fontSize:'12px',padding:'9px 16px'}})
+    ]));
+  var res=await sb.from('admin_roles').select('user_id,role,profiles(full_name,email)');
+  listBox.innerHTML='';
+  if(res.error){listBox.append(h('p',{style:{fontSize:'12px',color:'#ff4444'}},['Could not load the team: '+res.error.message]));return;}
+  var seen={};
+  (res.data||[]).forEach(function(r){
+    if(!r.profiles||seen[r.user_id]||r.user_id===(S.user&&S.user.id))return;seen[r.user_id]=true;
+    var cb=h('input',{type:'checkbox',style:{marginRight:'10px'}});cb.checked=true;
+    var name=r.profiles.full_name||r.profiles.email||'(no name)';
+    people.push({id:r.user_id,name:name,cb:cb});
+    listBox.append(h('label',{style:{display:'flex',alignItems:'center',padding:'7px 0',borderBottom:'1px solid var(--border)',fontSize:'13px',cursor:'pointer'}},[cb,name]));
+  });
+  if(!people.length)listBox.append(h('p',{style:{fontSize:'12px',color:'var(--dim)'}},['No other team members found.']));
+}
+// ═════════════════════════════════ END FORTIS ═══════════════════════════════════
 function ensureLoadingBarStyles(){
   if(document.getElementById('df-loadbar-style'))return;
   var st=document.createElement('style');
@@ -2181,6 +2259,7 @@ function dfMailCompose(opts){
   }
   var subj=inp('Subject','text',opts.subject||'');
   var msg=h('textarea',{cls:'input',placeholder:'Write your message\u2026',style:{minHeight:'150px',resize:'vertical'}});
+  if(opts.body)msg.value=opts.body;
   var status=div({style:{fontSize:'12px',marginTop:'10px',display:'none',lineHeight:'1.6'}},[]);
   function say(text,color){status.textContent=text;status.style.color=color;status.style.display='block';}
   var picker=dfMailAttachPicker();
@@ -4653,12 +4732,13 @@ function renderDashboard(){
       }else{
         nextActions.append(btn('View Schedule','btn-outline',function(){schedCard.scrollIntoView({behavior:'smooth',block:'center'});},{style:{padding:'8px 16px',fontSize:'11px'}}));
       }
-      nextCard.append(nextLeft,nextActions);
+      nextCard.append(nextLeft,div({},[nextActions,dfFortisJoin(S.user.id,'student')]));
     }else{
       nextCard.append(
         h('div',{cls:'mono',style:{fontSize:'10px',color:'var(--muted)',letterSpacing:'1.5px',textTransform:'uppercase',marginBottom:'8px',fontWeight:'700'}},['Next Class']),
         h('div',{style:{fontSize:'13px',color:'var(--dim)'}},['Your tutor hasn\u2019t scheduled a class yet.'])
       );
+      nextCard.append(dfFortisJoin(S.user.id,'student'));
     }
     heroRow.append(nextCard);
 
@@ -11874,7 +11954,7 @@ if(dfXmasActive())page.append(dfXmasStrip());
 const tabs=div({style:{display:'none'}});
 const content=div({cls:'inner-md',style:{padding:'24px'}});
 let curTab='settings';
-const tabDefs=[['settings','⚙ Settings'],['users','Users'],['recalls','Recalls'],['flashcards','Flashcards'],['questions','Q-Bank'],['testimonials','Reviews'],['packages','Packages'],['bookings','Bookings'],['payouts','Payouts'],['earnings','My Earnings'],['mgmtbonus','Management Bonus'],['feynman','Feynman'],['riddles','Riddles'],['team','Team'],['tutoring','Tutoring'],['training','Training']];
+const tabDefs=[['settings','⚙ Settings'],['users','Users'],['recalls','Recalls'],['flashcards','Flashcards'],['questions','Q-Bank'],['testimonials','Reviews'],['packages','Packages'],['bookings','Bookings'],['payouts','Payouts'],['earnings','My Earnings'],['mgmtbonus','Management Bonus'],['feynman','Feynman'],['riddles','Riddles'],['team','Team'],['meetings','Meetings'],['tutoring','Tutoring'],['training','Training']];
 // role-based tab filtering for team members
 let panelTeamRole=null;
 let panelIsSuperAdmin=false;
@@ -11908,8 +11988,8 @@ if(panelIsTutor){
   var _sdBtn=btn('My details','btn-outline',async()=>{var cur=await dfFetchStaffBank(S.user.id);await dfStaffBankForm({existing:cur.bank||{},fullName:(S.profile&&S.profile.full_name)||''});},{style:{padding:'8px 16px'}});dfPutNewOn(_sdBtn);aNRight.prepend(_sdBtn);
 }
 if(panelTeamRole&&!panelIsSuperAdmin){
-  const workerTabs=['recalls','feynman','riddles','team'];
-  const managerTabs=['settings','recalls','flashcards','questions','testimonials','packages','bookings','feynman','riddles','team'];
+  const workerTabs=['recalls','feynman','riddles','team','meetings'];
+  const managerTabs=['settings','recalls','flashcards','questions','testimonials','packages','bookings','feynman','riddles','team','meetings'];
   const allowed=panelTeamRole==='manager'?managerTabs.slice():workerTabs.slice();
   if(panelIsTutor){allowed.push('tutoring');allowed.push('earnings');}
   if(!panelIsTutor){try{var _sx=await sb.rpc('my_staff_earnings');if(_sx&&_sx.data&&_sx.data.eligible)allowed.push('earnings');}catch(e){}}
@@ -11943,7 +12023,7 @@ function setActiveTab(tabId){
   });
 }
 
-const tabIconMap={settings:ICONS.target,users:ICONS.layers,recalls:ICONS.pencil,flashcards:ICONS.book,questions:ICONS.question,testimonials:ICONS.star,packages:ICONS.zap,bookings:ICONS.mail,payouts:ICONS.chart,earnings:ICONS.chart,mgmtbonus:ICONS.target,feynman:ICONS.brain};
+const tabIconMap={settings:ICONS.target,users:ICONS.layers,recalls:ICONS.pencil,flashcards:ICONS.book,questions:ICONS.question,testimonials:ICONS.star,packages:ICONS.zap,bookings:ICONS.mail,meetings:ICONS.mail,payouts:ICONS.chart,earnings:ICONS.chart,mgmtbonus:ICONS.target,feynman:ICONS.brain};
 
 // Build sidebar
 const sidebar=div({cls:'df-admin-sidebar',style:{width:'220px',flexShrink:'0',background:'var(--card)',borderRight:'1px solid var(--border)',minHeight:'calc(100vh - 57px)',overflowY:'auto',position:'sticky',top:'57px',paddingTop:'8px'}});
@@ -14201,12 +14281,13 @@ function openStudent(s){
       if(studentLinks.link1||studentLinks.link2){
         nextActionsAdm.append(buildJoinWidget(function(){return studentLinks.link1;},function(){return studentLinks.link2;}));
       }
-      nextCardAdm.append(nextLeftAdm,nextActionsAdm);
+      nextCardAdm.append(nextLeftAdm,div({},[nextActionsAdm,dfFortisJoin(s.user_id,'tutor')]));
     }else{
       nextCardAdm.append(
         h('div',{cls:'mono',style:{fontSize:'10px',color:'var(--muted)',letterSpacing:'1.5px',textTransform:'uppercase',marginBottom:'8px',fontWeight:'700'}},['Next Class']),
         h('div',{style:{fontSize:'13px',color:'var(--dim)'}},['No class slot scheduled yet.'])
       );
+      nextCardAdm.append(dfFortisJoin(s.user_id,'tutor'));
     }
     heroRowAdm.append(nextCardAdm);
     var statusCardAdm=div({cls:'card',style:{flex:'1 1 240px',padding:'22px'}},[]);
@@ -14503,6 +14584,7 @@ function openStudent(s){
     linksSec.body.append(pLink1Inp,pLink2Inp,saveLinksBtn,linksSt);
     var adminJoinWrap=div({style:{marginTop:'14px',paddingTop:'14px',borderTop:'1px solid var(--border)'}},[]);
     adminJoinWrap.append(buildJoinWidget(function(){return studentLinks.link1;},function(){return studentLinks.link2;}));
+    adminJoinWrap.append(dfFortisJoin(s.user_id,'tutor'));
     linksSec.body.append(adminJoinWrap);
     body.append(linksSec.wrap);
 
@@ -15991,6 +16073,10 @@ subCard.append(actions);rCard.append(subCard);
 });
 content.append(rCard);
 })();
+}
+if(tab==='meetings'){
+await dfFortisMeetings(content);
+return;
 }
 if(tab==='team'){
 await showTeamTab();
