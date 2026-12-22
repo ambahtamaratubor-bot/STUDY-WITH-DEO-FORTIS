@@ -12006,6 +12006,10 @@ if(panelIsSuperAdmin&&!panelIsTutor&&!panelHasBonus){var _ei=tabDefs.findIndex(f
 var panelIsSup=panelIsSuperAdmin;
 if(!panelIsSup){try{var _sv=await sb.rpc('df_is_supervisor');panelIsSup=!!(_sv&&_sv.data===true);}catch(e){}}
 if(panelIsSup)tabDefs.push(['supervisor','Supervisor']);
+if(panelIsTutor)tabDefs.push(['weekly','Weekly update']);
+var panelCanStandin=panelIsSuperAdmin;
+if(!panelCanStandin){try{var _si=await sb.rpc('df_can_approve_standin');panelCanStandin=!!(_si&&_si.data===true);}catch(e){}}
+if(panelCanStandin)tabDefs.push(['standins','Stand-in approvals']);
 tabDefs.forEach(([id,label])=>{
 const tb=h('button',{cls:'tab-btn'+(id===curTab?' active':''),html:label});
 tb.onclick=()=>{curTab=id;loadTab(id);};
@@ -12027,7 +12031,7 @@ function setActiveTab(tabId){
   });
 }
 
-const tabIconMap={settings:ICONS.target,users:ICONS.layers,recalls:ICONS.pencil,flashcards:ICONS.book,questions:ICONS.question,testimonials:ICONS.star,packages:ICONS.zap,bookings:ICONS.mail,meetings:ICONS.mail,supervisor:ICONS.layers,payouts:ICONS.chart,earnings:ICONS.chart,mgmtbonus:ICONS.target,feynman:ICONS.brain};
+const tabIconMap={settings:ICONS.target,users:ICONS.layers,recalls:ICONS.pencil,flashcards:ICONS.book,questions:ICONS.question,testimonials:ICONS.star,packages:ICONS.zap,bookings:ICONS.mail,meetings:ICONS.mail,supervisor:ICONS.layers,weekly:ICONS.pencil,standins:ICONS.chart,payouts:ICONS.chart,earnings:ICONS.chart,mgmtbonus:ICONS.target,feynman:ICONS.brain};
 
 // Build sidebar
 const sidebar=div({cls:'df-admin-sidebar',style:{width:'220px',flexShrink:'0',background:'var(--card)',borderRight:'1px solid var(--border)',minHeight:'calc(100vh - 57px)',overflowY:'auto',position:'sticky',top:'57px',paddingTop:'8px'}});
@@ -16079,6 +16083,8 @@ content.append(rCard);
 })();
 }
 if(tab==='supervisor'){await dfRenderSupervisorTab(content,panelIsSuperAdmin);return;}
+if(tab==='weekly'){await dfRenderWeeklyTab(content);return;}
+if(tab==='standins'){await dfRenderStandins(content);return;}
 if(tab==='meetings'){
 await dfFortisMeetings(content);
 return;
@@ -17737,12 +17743,102 @@ function dfSupHead(text){return h('h3',{style:{fontFamily:"'Plus Jakarta Sans',s
 function dfSupNote(text){return h('div',{style:{fontSize:'13px',color:'var(--dim)',margin:'4px 0'}},[text]);}
 function dfSupCard(kids,glow){return div({style:{background:'var(--card)',border:'1px solid var(--border)',borderRadius:'8px',padding:'14px',marginBottom:'12px',boxShadow:glow||'none'}},kids);}
 
+var DF_SUP_TAB='overview';
+// ---- WEEKLY FRIDAY UPDATE (tutors) ----
+function dfWeeklyForm(info,week,onDone){
+  var overlay=div({style:{position:'fixed',top:'0',left:'0',right:'0',bottom:'0',background:'rgba(0,0,0,0.85)',zIndex:'30100',overflowY:'auto',padding:'24px 14px',boxSizing:'border-box'}},[]);
+  var box=div({style:{background:'var(--surface)',border:'1px solid var(--border)',borderRadius:'8px',padding:'22px 18px',maxWidth:'560px',margin:'0 auto'}},[]);
+  overlay.append(box);
+  box.append(div({style:{display:'flex',justifyContent:'space-between',alignItems:'center',gap:'10px'}},[h('h3',{style:{fontSize:'17px',margin:'0'}},['Weekly update']),dfSupBtn('Close','btn-outline',function(){overlay.remove();})]),
+    dfSupNote('Week ending Friday '+week));
+  function area(label,noneLabel){
+    var ta=h('textarea',{cls:'input',rows:'3',style:{width:'100%',color:'var(--text)',resize:'vertical',boxSizing:'border-box'}});
+    var cb=null,parts=[h('div',{style:{fontSize:'13px',fontWeight:'600',margin:'14px 0 6px'}},[label]),ta];
+    if(noneLabel){
+      cb=h('input',{type:'checkbox'});
+      cb.onchange=function(){ta.disabled=cb.checked;ta.style.opacity=cb.checked?'0.4':'1';};
+      parts.push(h('label',{style:{display:'flex',gap:'8px',alignItems:'center',fontSize:'13px',marginTop:'6px'}},[cb,noneLabel]));
+    }
+    box.append(div({},parts));
+    return function(){return cb&&cb.checked?'None':ta.value.trim();};
+  }
+  var q1=area('1. What was covered this week?');
+  var q2=area('2. What went wrong?','None');
+  var q3=area('3. Rescheduled, cancelled or missed classes','None');
+  var q4=area('4. Concerns, or help you need','None');
+  var q5=area('5. Exam dates booked or changed','None');
+  var picks=[];
+  if(info.students.length)box.append(h('div',{style:{fontSize:'13px',fontWeight:'600',margin:'18px 0 6px'}},['6. How is each student doing? Tick one.']));
+  info.students.forEach(function(st){
+    var chosen={v:''};
+    var why=h('input',{cls:'input',placeholder:'Reason',style:{width:'100%',color:'var(--text)',marginTop:'8px',display:'none',boxSizing:'border-box'}});
+    var card=dfSupCard([h('div',{style:{fontWeight:'600',fontSize:'13px',marginBottom:'6px'}},[st.name])]);
+    ['green','amber','red'].forEach(function(k){
+      var r=h('input',{type:'radio',name:'wk-'+st.id});
+      r.onchange=function(){chosen.v=k;why.style.display=k==='green'?'none':'block';card.style.boxShadow=DF_STATUS[k].glow;};
+      card.append(h('label',{style:{display:'flex',gap:'8px',alignItems:'center',fontSize:'13px',padding:'4px 0'}},[r,DF_STATUS[k].label]));
+    });
+    card.append(why);box.append(card);
+    picks.push({st:st,chosen:chosen,why:why});
+  });
+  var msg=h('div',{style:{fontSize:'13px',color:'#ff5a48',margin:'10px 0'}},[]);
+  var send=btn('Submit update','btn-gold',async function(){
+    var a=[q1(),q2(),q3(),q4(),q5()];
+    if(a.some(function(x){return x.length<2;})){msg.textContent='Answer every question, or tick None where you can.';return;}
+    var students=[];
+    for(var i=0;i<picks.length;i++){
+      var p=picks[i];
+      if(!p.chosen.v){msg.textContent='Tick a status for '+p.st.name+'.';return;}
+      if(p.chosen.v!=='green'&&p.why.value.trim().length<3){msg.textContent='Give a reason for '+p.st.name+'.';return;}
+      students.push({student_id:p.st.id,colour:p.chosen.v,reason:p.chosen.v==='green'?'':p.why.value.trim()});
+    }
+    send.disabled=true;
+    var u=await sb.rpc('submit_weekly_update',{p_week:week,p_covered:a[0],p_wrong:a[1],p_changed:a[2],p_concerns:a[3],p_exams:a[4],p_students:students});
+    send.disabled=false;
+    if(u.error){msg.textContent='Failed: '+u.error.message;return;}
+    overlay.remove();
+    if(onDone)onDone();
+  },{style:{padding:'10px 20px'}});
+  box.append(msg,send);
+  document.body.append(overlay);
+}
+
+async function dfRenderWeeklyTab(box){
+  box.innerHTML='';
+  var wrap=div({style:{padding:'20px 16px',maxWidth:'640px'}},[h('h2',{style:{fontSize:'20px',marginBottom:'6px'}},['Weekly update'])]);
+  box.append(wrap);
+  var res=await sb.rpc('my_weekly_update');
+  if(res.error){wrap.append(dfSupNote('Could not load: '+res.error.message));return;}
+  var info=res.data,again=function(){dfRenderWeeklyTab(box);};
+  wrap.append(dfSupNote('Due every Friday by 11:59 pm Nigeria time. From Friday '+info.start+', a missed update locks your page until you send it.'));
+  info.overdue.forEach(function(d){
+    wrap.append(dfSupCard([dfSupNote('Overdue: week ending '+d),dfSupBtn('Fill it in','btn-gold',function(){dfWeeklyForm(info,d,again);})],DF_STATUS.red.glow));
+  });
+  wrap.append(dfSupCard([h('div',{style:{fontWeight:'600',marginBottom:'8px'}},['This week: ending Friday '+info.week]),
+    info.submitted?dfSupNote('Submitted. Thank you.'):dfSupBtn('Fill in this week\u2019s update','btn-gold',function(){dfWeeklyForm(info,info.week,again);})]));
+}
+
+async function dfMyWeeklyOverdue(){
+  try{
+    var r=await sb.rpc('my_weekly_update');
+    if(r.error||!r.data||!r.data.overdue.length)return [];
+    return r.data.overdue.map(function(d){return {week:d,info:r.data};});
+  }catch(e){return [];}
+}
+function dfWeeklyLockItem(it){
+  return div({style:{padding:'12px 0',borderTop:'1px solid var(--border)'}},[
+    h('div',{style:{fontSize:'14px',fontWeight:'600',color:'var(--text)',marginBottom:'8px'}},['Weekly update for week ending '+it.week]),
+    dfSupBtn('Fill in weekly update','btn-gold',function(){dfWeeklyForm(it.info,it.week,function(){dfTutorLockHide();dfTutorLockCheck();});})
+  ]);
+}
+// ---- END WEEKLY FRIDAY UPDATE ----
+
 async function dfRenderSupervisorTab(box,isSuper){
   box.innerHTML='';
   var wrap=div({style:{padding:'20px 16px',maxWidth:'900px'}},[h('h2',{style:{fontFamily:"'Plus Jakarta Sans',sans-serif",fontSize:'20px',marginBottom:'6px'}},['Supervisor'])]);
   box.append(wrap);
   var loading=dfSupNote('Loading\u2026');wrap.append(loading);
-  var res=await Promise.all([sb.rpc('supervisor_overview'),sb.rpc('supervisor_assessment_locks'),sb.from('block_plans').select('*').order('uploaded_at',{ascending:false}).limit(60)]);
+  var res=await Promise.all([sb.rpc('supervisor_overview'),sb.rpc('supervisor_assessment_locks'),sb.from('block_plans').select('*').order('uploaded_at',{ascending:false}).limit(60),sb.rpc('supervisor_weekly')]);
   loading.remove();
   if(res[0].error){wrap.append(dfSupNote('Could not load: '+res[0].error.message));return;}
   var tutors=(res[0].data&&res[0].data.tutors)||[];
@@ -17750,16 +17846,33 @@ async function dfRenderSupervisorTab(box,isSuper){
   var tutorName={};tutors.forEach(function(t){tutorName[t.id]=t.name;});
   var plans=(res[2].data||[]).filter(function(p){return tutorName[p.tutor_id];});
   var again=function(){dfRenderSupervisorTab(box,isSuper);};
+  var weekly=res[3].data||[];
+  var missing=weekly.filter(function(t){return t.overdue.length;}).length;
 
   var students=0,urgent=[],attention=[];
   tutors.forEach(function(t){t.students.forEach(function(st){
     students++;var w=dfWorstStatus(st.flags);
     if(w==='red')urgent.push({t:t,s:st});else if(w==='amber')attention.push({t:t,s:st});
   });});
-  wrap.append(div({style:{display:'flex',flexWrap:'wrap',gap:'12px',margin:'10px 0'}},[
-    ['Tutors',tutors.length],['Students',students],['Needs follow-up',urgent.length+attention.length],['Assessment locks',locks.length]
-  ].map(function(x){return div({style:{flex:'1 1 120px',background:'var(--card)',border:'1px solid var(--border)',borderRadius:'8px',padding:'12px'}},[
-    h('div',{style:{fontSize:'22px',fontWeight:'700'}},[String(x[1])]),h('div',{style:{fontSize:'12px',color:'var(--dim)'}},[x[0]])]);})));
+  var tabs=[['overview','Overview'],['followup','Follow-up'],['weekly','Weekly updates'],['assess','Assessments'],['students','Students'],['recordings','Recordings']];
+  if(isSuper)tabs.push(['teams','Teams']);
+  var bar=div({style:{display:'flex',flexWrap:'wrap',gap:'6px',margin:'8px 0 14px',paddingBottom:'10px',borderBottom:'1px solid var(--border)'}},[]);
+  var panes={},btns={};
+  wrap.append(bar);
+  function show(id){
+    DF_SUP_TAB=id;
+    Object.keys(panes).forEach(function(k){
+      panes[k].style.display=k===id?'block':'none';
+      btns[k].className=k===id?'btn btn-gold':'btn btn-outline';
+    });
+  }
+  tabs.forEach(function(x){
+    panes[x[0]]=div({},[]);
+    btns[x[0]]=btn(x[1],'btn-outline',function(){show(x[0]);},{style:{fontSize:'12px',padding:'7px 12px'}});
+    bar.append(btns[x[0]]);wrap.append(panes[x[0]]);
+  });
+  show(panes[DF_SUP_TAB]?DF_SUP_TAB:'overview');
+  dfRenderRecordings(panes.recordings);
 
   function studentCard(st,t){
     var w=dfWorstStatus(st.flags);
@@ -17788,18 +17901,47 @@ async function dfRenderSupervisorTab(box,isSuper){
     return card;
   }
 
-  wrap.append(dfSupHead('Needs follow-up'));
-  if(!urgent.length&&!attention.length)wrap.append(dfSupNote('Nothing waiting for follow-up.'));
-  urgent.concat(attention).forEach(function(x){wrap.append(studentCard(x.s,x.t));});
+  panes.overview.append(div({style:{display:'flex',flexWrap:'wrap',gap:'12px'}},[
+    ['Tutors',tutors.length,'students'],['Students',students,'students'],['Needs follow-up',urgent.length+attention.length,'followup'],['Weekly updates overdue',missing,'weekly'],['Assessment locks',locks.length,'assess']
+  ].map(function(x){return div({style:{flex:'1 1 130px',background:'var(--card)',border:'1px solid var(--border)',borderRadius:'8px',padding:'14px',cursor:'pointer'},onclick:function(){show(x[2]);}},[
+    h('div',{style:{fontSize:'24px',fontWeight:'700'}},[String(x[1])]),h('div',{style:{fontSize:'12px',color:'var(--dim)'}},[x[0]])]);})));
+
+  if(!urgent.length&&!attention.length)panes.followup.append(dfSupNote('Nothing waiting for follow-up.'));
+  urgent.concat(attention).forEach(function(x){panes.followup.append(studentCard(x.s,x.t));});
+
+  // Weekly updates
+  if(res[3].error)panes.weekly.append(dfSupNote('Could not load: '+res[3].error.message));
+  else if(!weekly.length)panes.weekly.append(dfSupNote('No tutors in your team yet.'));
+  weekly.forEach(function(t){
+    var kids=[h('div',{style:{fontWeight:'600',fontSize:'14px'}},[t.name])];
+    if(!t.overdue.length)kids.push(dfSupNote('Nothing overdue.'));
+    t.overdue.forEach(function(d){
+      var msg=dfSupNote('');
+      kids.push(div({style:{display:'flex',flexWrap:'wrap',gap:'8px',alignItems:'center',marginTop:'6px'}},[
+        h('span',{style:{fontSize:'13px',color:'var(--gold)'}},['Not submitted: week ending '+d]),
+        isSuper?dfSupBtn('Excuse','btn-outline',async function(){
+          var note=prompt('Why is this week excused?');
+          if(note===null)return;
+          var u=await sb.rpc('excuse_weekly_update',{p_tutor:t.id,p_week:d,p_note:note});
+          if(u.error){msg.textContent='Failed: '+u.error.message;return;}
+          again();
+        }):null]),msg);
+    });
+    t.updates.forEach(function(u){
+      kids.push(h('details',{style:{marginTop:'8px'}},[h('summary',{style:{cursor:'pointer',fontSize:'13px',color:'var(--gold)'}},['Week ending '+u.week_ending+(u.late?' (late)':'')])].concat(
+        [['Covered',u.covered],['What went wrong',u.went_wrong],['Rescheduled, cancelled or missed',u.changed_classes],['Concerns or help needed',u.concerns],['Exam dates',u.exam_dates]].map(function(q){
+          return h('div',{style:{fontSize:'13px',margin:'6px 0',whiteSpace:'pre-wrap'}},[h('strong',{},[q[0]+': ']),q[1]]);}))));
+    });
+    panes.weekly.append(dfSupCard(kids));
+  });
 
   // Assessment follow-ups: open locks, waive plan, uploaded plans
-  wrap.append(dfSupHead('Assessment follow-ups'));
-  if(res[1].error)wrap.append(dfSupNote('Could not load locks: '+res[1].error.message));
-  else if(!locks.length)wrap.append(dfSupNote('No open assessment locks.'));
+  if(res[1].error)panes.assess.append(dfSupNote('Could not load locks: '+res[1].error.message));
+  else if(!locks.length)panes.assess.append(dfSupNote('No open assessment locks.'));
   locks.forEach(function(l){
     var isPlan=l.lock_type==='plan';
     var msg=dfSupNote('');
-    wrap.append(dfSupCard([
+    panes.assess.append(dfSupCard([
       h('div',{style:{fontWeight:'600',fontSize:'14px'}},[l.tutor_name+' \u2014 '+l.student_name]),
       dfSupNote(l.assessment_title+': '+l.score+'/'+l.total+' ('+Math.round(l.pct)+'%). '+(isPlan?'Next-block plan not yet uploaded.':'Below the pass mark, waiting for remediation.')),
       msg,
@@ -17830,19 +17972,71 @@ async function dfRenderSupervisorTab(box,isSuper){
         }):null
       ]));
     });
-    wrap.append(d);
+    panes.assess.append(d);
   }
 
-  wrap.append(dfSupHead('Tutors and their students'));
-  if(!tutors.length)wrap.append(dfSupNote('No tutors in your team yet.'));
+  if(!tutors.length)panes.students.append(dfSupNote('No tutors in your team yet.'));
   tutors.forEach(function(t){
     var d=h('details',{style:{marginBottom:'10px'}},[h('summary',{style:{cursor:'pointer',fontWeight:'600',fontSize:'14px',padding:'8px 2px'}},[t.name+' ('+t.students.length+')'])]);
     var inner=div({style:{padding:'8px 4px'}},t.students.map(function(st){return studentCard(st,t);}));
     if(!t.students.length)inner.append(dfSupNote('No students on this tutor\u2019s class timetable.'));
-    d.append(inner);wrap.append(d);
+    d.append(inner);panes.students.append(d);
   });
 
-  if(isSuper){var teamsBox=div({},[]);wrap.append(dfSupHead('Teams'),teamsBox);dfRenderTeams(teamsBox,again);}
+  if(isSuper){var teamsBox=div({},[]);panes.teams.append(teamsBox);dfRenderTeams(teamsBox,again);}
+}
+
+// Class recordings: every class, all teams. Kept for 30 days.
+async function dfRecordingBlob(r,onStep){
+  var parts=[];
+  for(var i=1;i<=r.parts;i++){
+    onStep('Loading '+Math.round(100*(i-1)/r.parts)+'%');
+    var d=await sb.storage.from('class-recordings').download(r.tutor_id+'/'+r.id+'/'+String(i).padStart(4,'0')+'.part');
+    if(d.error)throw d.error;
+    parts.push(d.data);
+  }
+  return new Blob(parts,{type:r.mime});
+}
+async function dfRenderRecordings(box){
+  var search=h('input',{cls:'input',type:'search',placeholder:'Search by student or tutor name',style:{width:'100%',color:'var(--text)',marginBottom:'12px',boxSizing:'border-box'}});
+  var list=div({},[dfSupNote('Loading\u2026')]);
+  box.append(search,dfSupNote('Recordings are deleted 30 days after the class.'),list);
+  var res=await sb.rpc('supervisor_recordings');
+  if(res.error){list.replaceChildren(dfSupNote('Could not load: '+res.error.message));return;}
+  var rows=res.data||[];
+  var cards=rows.map(function(r){
+    var when=new Date(r.started_at);
+    var left=Math.max(0,Math.ceil((when.getTime()+30*86400000-Date.now())/86400000));
+    var msg=dfSupNote(''),player=div({},[]),busy=false;
+    var name=('Class '+r.student_name+' '+when.toISOString().slice(0,10)).replace(/[^\w .-]/g,'')+(r.mime.indexOf('mp4')>-1?'.mp4':'.webm');
+    async function load(then){
+      if(busy)return;busy=true;
+      try{var blob=await dfRecordingBlob(r,function(t){msg.textContent=t;});msg.textContent='';then(URL.createObjectURL(blob));}
+      catch(e){msg.textContent='Could not load: '+(e.message||e);}
+      busy=false;
+    }
+    var card=dfSupCard([
+      h('div',{style:{fontWeight:'600',fontSize:'14px'}},[r.student_name]),
+      dfSupNote('Tutor: '+r.tutor_name),
+      dfSupNote(when.toLocaleString()+' \u00b7 '+Math.max(1,Math.round(r.bytes/1048576))+' MB \u00b7 '+left+' day'+(left===1?'':'s')+' left'+(r.ended?'':' \u00b7 not finished')),
+      div({style:{display:'flex',gap:'8px',flexWrap:'wrap',marginTop:'8px'}},[
+        dfSupBtn('Watch','btn-gold',function(){load(function(url){
+          player.replaceChildren(h('video',{controls:'controls',playsinline:'playsinline',src:url,style:{width:'100%',marginTop:'10px',borderRadius:'6px'}},[]));
+        });}),
+        dfSupBtn('Download','btn-outline',function(){load(function(url){
+          var a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();
+        });})
+      ]),msg,player
+    ]);
+    return {el:card,key:(r.student_name+' '+r.tutor_name).toLowerCase()};
+  });
+  function filter(){
+    var q=search.value.trim().toLowerCase();
+    var hits=cards.filter(function(c){return c.key.indexOf(q)>-1;});
+    list.replaceChildren.apply(list,hits.length?hits.map(function(c){return c.el;}):[dfSupNote(rows.length?'No recording matches that name.':'No recordings yet.')]);
+  }
+  search.addEventListener('input',filter);
+  filter();
 }
 
 // Super admin only (the database refuses changes from anyone else)
@@ -18547,12 +18741,12 @@ function dfAssessLockItem(it){
   );
   return box;
 }
-function dfTutorLockShow(items,aItems,rItems){
-  items=items||[];aItems=aItems||[];rItems=rItems||[];
+function dfTutorLockShow(items,aItems,rItems,wItems){
+  items=items||[];aItems=aItems||[];rItems=rItems||[];wItems=wItems||[];
   var o=dfTutorLockOverlay();
   var card=div({cls:'card',style:{maxWidth:'560px',width:'100%',padding:'28px',maxHeight:'92vh',overflowY:'auto',borderColor:'var(--gold)'}});
-  var onlyClasses=items.length>0&&aItems.length===0&&rItems.length===0;
-  var onlyReports=rItems.length>0&&items.length===0&&aItems.length===0;
+  var onlyClasses=items.length>0&&aItems.length===0&&rItems.length===0&&wItems.length===0;
+  var onlyReports=rItems.length>0&&items.length===0&&aItems.length===0&&wItems.length===0;
   var total=items.length+aItems.length+rItems.length;
   card.append(
     h('div',{cls:'mono',style:{fontSize:'10px',color:'var(--gold)',letterSpacing:'2px',textTransform:'uppercase',marginBottom:'10px'}},[onlyClasses?'Class not marked':(onlyReports?'Student report due':'Action needed')]),
@@ -18610,6 +18804,12 @@ function dfTutorLockShow(items,aItems,rItems){
     );
     card.append(row);
   });
+  wItems.forEach(function(it){card.append(dfWeeklyLockItem(it));});
+  if(wItems.length){
+    // classes can still be joined while the weekly update is outstanding
+    card.append(h('div',{style:{fontSize:'12px',color:'var(--dim)',marginTop:'14px',borderTop:'1px solid var(--border)',paddingTop:'10px'}},['Classes can still be joined:']));
+    wItems[0].info.students.forEach(function(st){card.append(div({style:{marginTop:'8px'}},[h('div',{style:{fontSize:'13px',color:'var(--text)'}},[st.name]),dfFortisJoin(st.id,'tutor')]));});
+  }
   o.replaceChildren(card);
   o.style.display='flex';
 }
@@ -18625,9 +18825,10 @@ async function dfTutorLockCheck(){
     var cls=(rs[0]&&!rs[0].error&&rs[0].data)?rs[0].data:[];
     var asm=(rs[1]&&!rs[1].error&&rs[1].data)?rs[1].data:[];
     var rep=(rs[2]&&!rs[2].error&&rs[2].data)?rs[2].data:[];
-    if(cls.length||asm.length||rep.length){
+    var wk=await dfMyWeeklyOverdue();
+    if(cls.length||asm.length||rep.length||wk.length){
       var vis=dfTutorLock.overlay&&dfTutorLock.overlay.style.display==='flex';
-      if(!vis)dfTutorLockShow(cls,asm,rep);
+      if(!vis)dfTutorLockShow(cls,asm,rep,wk);
     }else{dfTutorLockHide();}
     await dfGoalGateCheck();
   }catch(e){}
@@ -20009,6 +20210,65 @@ async function dfRenderMgmtBonusAdmin(content){
 }
 
 // ---- Tutor screen: My Earnings ----
+// ---- STAND-IN PAY APPROVAL (operations manager and super admin) ----
+var DF_STANDIN_VIEW='pending';
+async function dfRenderStandins(box){
+  box.innerHTML='';
+  var wrap=div({style:{padding:'20px 16px',maxWidth:'640px'}},[h('h2',{style:{fontSize:'20px',marginBottom:'6px'}},['Stand-in approvals']),
+    dfSupNote('A stand-in cannot withdraw pay for a class until it is approved here.')]);
+  box.append(wrap);
+  var res=await sb.rpc('standin_classes',{p_mine:false});
+  if(res.error){wrap.append(dfSupNote('Could not load: '+res.error.message));return;}
+  var rows=res.data||[];
+  var bar=div({style:{display:'flex',gap:'6px',flexWrap:'wrap',margin:'10px 0 14px'}},[]),list=div({},[]),btns={};
+  wrap.append(bar,list);
+  function show(k){
+    DF_STANDIN_VIEW=k;
+    Object.keys(btns).forEach(function(x){btns[x].className=x===k?'btn btn-gold':'btn btn-outline';});
+    var hits=rows.filter(function(r){return r.decision===k;});
+    list.replaceChildren.apply(list,hits.length?hits.map(card):[dfSupNote('Nothing here.')]);
+  }
+  function card(r){
+    var msg=dfSupNote('');
+    async function decide(ok){
+      var note=null;
+      if(!ok){note=prompt('Why is this stand-in class not approved for payment?');if(note===null)return;if(note.trim().length<3){msg.textContent='A short reason is needed.';return;}}
+      else if(!confirm('Approve '+dfNaira(r.amount)+' for '+r.tutor+', class on '+r.class_date+'?'))return;
+      var u=await sb.rpc('decide_standin',{p_attendance:r.id,p_approve:ok,p_note:note});
+      if(u.error){msg.textContent='Failed: '+u.error.message;return;}
+      dfRenderStandins(box);
+    }
+    return dfSupCard([
+      h('div',{style:{fontWeight:'600',fontSize:'14px'}},[r.tutor+' stood in for '+r.main_tutor]),
+      dfSupNote(r.student+' \u00b7 '+r.class_date+' \u00b7 '+r.class_status+' \u00b7 '+dfNaira(r.amount)),
+      r.note?dfSupNote('Note: '+r.note):null,
+      div({style:{display:'flex',gap:'8px',flexWrap:'wrap',marginTop:'8px'}},[
+        r.decision!=='approved'?dfSupBtn('Approve','btn-gold',function(){decide(true);}):null,
+        r.decision!=='rejected'?dfSupBtn(r.decision==='approved'?'Withdraw approval':'Do not pay','btn-outline',function(){decide(false);}):null
+      ]),msg
+    ]);
+  }
+  [['pending','Waiting'],['approved','Approved'],['rejected','Not approved']].forEach(function(x){
+    var n=rows.filter(function(r){return r.decision===x[0];}).length;
+    btns[x[0]]=btn(x[1]+' ('+n+')','btn-outline',function(){show(x[0]);},{style:{fontSize:'12px',padding:'7px 12px'}});
+    bar.append(btns[x[0]]);
+  });
+  show(DF_STANDIN_VIEW);
+}
+// The tutor's own stand-in classes that are not yet payable
+async function dfMyStandinCard(){
+  var res=await sb.rpc('standin_classes',{p_mine:true});
+  var rows=((res&&res.data)||[]).filter(function(r){return r.decision!=='approved';});
+  if(!rows.length)return null;
+  return div({cls:'card',style:{padding:'16px',marginBottom:'18px'}},[h('h3',{style:{fontSize:'17px',margin:'0 0 4px'}},['Stand-in classes not yet payable']),
+    dfSupNote('Stand-in pay is added to your balance only after approval.')].concat(rows.map(function(r){
+      return div({style:{padding:'8px 0',borderTop:'1px solid var(--border)',fontSize:'13px'}},[
+        h('div',{},[r.student+' \u00b7 '+r.class_date+' \u00b7 '+dfNaira(r.amount)]),
+        dfSupNote(r.decision==='rejected'?'Not approved'+(r.note?': '+r.note:''):'Waiting for approval')]);
+    })));
+}
+// ---- END STAND-IN PAY APPROVAL ----
+
 async function dfRenderTutorEarnings(content){
   dfPayoutStyles();
   try{var _sr=await sb.rpc('my_staff_earnings');if(_sr&&_sr.data&&_sr.data.eligible){await dfRenderStaffEarnings(content,_sr.data);return;}}catch(e){}
@@ -20057,6 +20317,7 @@ async function dfRenderTutorEarnings(content){
     balCard.append(why);
   }
   wrap.append(balCard);
+  try{var _sc=await dfMyStandinCard();if(_sc)wrap.append(_sc);}catch(e){console.warn('stand-in card',e);}
   try{var _bc=await dfTutorBonusCard(function(){dfRenderTutorEarnings(content);});if(_bc)wrap.append(_bc);}catch(e){console.warn('bonus card',e);}
 
   var up=div({cls:'card',style:{padding:'16px',marginBottom:'18px'}});
