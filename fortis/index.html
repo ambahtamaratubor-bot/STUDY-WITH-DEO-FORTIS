@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Fortis</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="fortis.css">
+</head>
+<body>
+<main id="join">
+  <form id="joinForm">
+    <h1>Fortis</h1>
+    <p class="tag">Deo Fortis classroom</p>
+    <label>Your name <input id="name" required maxlength="40" autocomplete="name"></label>
+    <label>Room <input id="room" required maxlength="40" placeholder="101"></label>
+    <fieldset><legend>I am the</legend>
+      <label class="inline"><input type="radio" name="role" value="tutor"> Tutor</label>
+      <label class="inline"><input type="radio" name="role" value="student" checked> Student</label>
+    </fieldset>
+    <label class="inline"><input type="checkbox" id="consent" required> I know this class is recorded</label>
+    <button class="primary" id="joinBtn">Join class</button>
+    <p id="joinError" role="alert"></p>
+    <div id="recover" hidden>
+      <p>A recording on this device was not saved.</p>
+      <button type="button" id="recoverSave">Save it</button>
+      <button type="button" id="recoverDrop">Delete it</button>
+    </div>
+  </form>
+</main>
+
+<main id="call" hidden>
+  <header>
+    <b>Fortis</b> <span id="roomLabel"></span> <span id="timer">00:00</span>
+    <span id="rec" hidden>● REC</span>
+    <button id="invite">Invite</button>
+  </header>
+  <section id="stage">
+    <div id="shareView" hidden></div>
+    <div id="boardWrap" hidden>
+      <div id="boardTools">
+        <button id="open">Open PDF or picture</button><input type="file" id="file" accept="application/pdf,image/*" hidden>
+        <button id="prev">◀</button><span id="page"></span><button id="next">▶</button>
+        <button id="pen" aria-pressed="true">Pen</button><button id="wipe">Clear ink</button>
+        <button id="closeBoard">Stop sharing</button>
+      </div>
+      <canvas id="board" width="1280" height="720"></canvas>
+    </div>
+    <div id="grid"></div>
+  </section>
+  <aside id="chat" hidden>
+    <ul id="messages"></ul>
+    <form id="chatForm"><input id="chatText" placeholder="Message" maxlength="1000" autocomplete="off"><button>Send</button></form>
+  </aside>
+  <div id="inviteBox" role="dialog" aria-label="Invite link" hidden>
+    <b>Invite link</b>
+    <input id="inviteLink" readonly>
+    <p id="inviteNote"></p>
+    <div><button id="inviteCopy">Copy</button> <button id="inviteShare">Share</button> <button id="inviteClose">Close</button></div>
+  </div>
+  <div id="floats"></div>
+  <div id="banner" role="status" hidden></div>
+  <footer>
+    <button id="mic">Mic on</button>
+    <button id="cam">Camera on</button>
+    <button id="slides">Slides / board</button>
+    <button id="screen">Share screen</button>
+    <button id="chatBtn">Chat</button>
+    <button id="hand">Raise hand</button>
+    <button class="react">👍</button><button class="react">👏</button><button class="react">❓</button>
+    <button id="full">Full screen</button>
+    <button id="recBtn" hidden>Stop recording</button>
+    <button id="leave" class="danger">Leave</button>
+    <button id="endAll" class="danger" hidden>End for all</button>
+  </footer>
+</main>
+
+<script src="vendor/supabase.js"></script>
+<script src="config.js"></script>
+<script src="call.js"></script>
+<script src="recorder.js"></script>
+<script src="fortis.js"></script>
+</body>
+</html>
