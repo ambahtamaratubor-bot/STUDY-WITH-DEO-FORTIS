@@ -16094,7 +16094,10 @@ await showTeamTab();
 return;
 }
 }
-const defaultTab=tabDefs.find(([id])=>id==='settings')?'settings':tabDefs[0]?.[0]||'recalls';
+let defaultTab=tabDefs.find(([id])=>id==='settings')?'settings':tabDefs[0]?.[0]||'recalls';
+// opened from the supervisor review banner
+if(window.DF_OPEN_TAB&&tabDefs.some(([id])=>id===window.DF_OPEN_TAB)){defaultTab=curTab=window.DF_OPEN_TAB;setActiveTab(curTab);}
+window.DF_OPEN_TAB=null;
 loadTab(defaultTab);
 async function showTeamTab(){
   content.innerHTML='';
@@ -17835,6 +17838,7 @@ function dfWeeklyLockItem(it){
 
 async function dfRenderSupervisorTab(box,isSuper){
   box.innerHTML='';
+  dfSupBannerCheck(); // clears or updates the banner right after an action
   var wrap=div({style:{padding:'20px 16px',maxWidth:'900px'}},[h('h2',{style:{fontFamily:"'Plus Jakarta Sans',sans-serif",fontSize:'20px',marginBottom:'6px'}},['Supervisor'])]);
   box.append(wrap);
   var loading=dfSupNote('Loading\u2026');wrap.append(loading);
@@ -20210,6 +20214,50 @@ async function dfRenderMgmtBonusAdmin(content){
 }
 
 // ---- Tutor screen: My Earnings ----
+// ---- SUPERVISOR REVIEW BANNER ----
+// Stays on screen for a team supervisor until nothing is waiting for review.
+var dfSupBanner={el:null,busy:false,user:null,tick:0,isStaff:false};
+function dfSupBannerHide(){if(dfSupBanner.el){dfSupBanner.el.remove();dfSupBanner.el=null;document.body.style.paddingBottom='';}}
+function dfSupOpen(tab){DF_SUP_TAB=tab;window.DF_OPEN_TAB='supervisor';go('admin');}
+async function dfSupBannerCheck(){
+  if(dfSupBanner.busy)return;
+  if(!S.user){dfSupBannerHide();return;}
+  dfSupBanner.busy=true;
+  try{
+    var r=await sb.rpc('supervisor_pending');
+    if(!r.error&&r.data){
+      var f=r.data.followups||0,l=r.data.locks||0;
+      if(!f&&!l){dfSupBannerHide();}
+      else{
+        var parts=[];
+        if(f)parts.push(f+' student'+(f===1?'':'s')+' to follow up');
+        if(l)parts.push(l+' assessment lock'+(l===1?'':'s'));
+        var bar=div({style:{position:'fixed',left:'10px',right:'10px',bottom:'10px',maxWidth:'640px',margin:'0 auto',zIndex:'2000',display:'flex',alignItems:'center',justifyContent:'space-between',gap:'10px',background:'#211d17',color:'#f3ead8',border:'1px solid #d9b25a',borderRadius:'10px',padding:'12px 14px',boxShadow:'0 0 18px 2px rgba(217,178,90,.45)',fontSize:'13px'}},[
+          h('div',{},[h('strong',{},['Waiting for your review: ']),parts.join(' and ')]),
+          btn('Review','btn-gold',function(){dfSupOpen(f?'followup':'assess');},{style:{fontSize:'12px',padding:'8px 16px',flexShrink:'0'}})
+        ]);
+        bar.setAttribute('role','status');
+        dfSupBannerHide();dfSupBanner.el=bar;document.body.append(bar);document.body.style.paddingBottom='80px';
+      }
+    }
+  }catch(e){}
+  dfSupBanner.busy=false;
+}
+function dfInitSupBanner(){
+  setInterval(async function(){
+    if(!S.user){dfSupBanner.user=null;dfSupBannerHide();return;}
+    if(dfSupBanner.user!==S.user.id){
+      dfSupBanner.user=S.user.id;dfSupBanner.isStaff=false;dfSupBanner.tick=0;
+      dfSupBannerHide();
+      try{var r=await sb.rpc('df_is_supervisor');dfSupBanner.isStaff=!!(r&&r.data===true);}catch(e){}
+      if(dfSupBanner.isStaff)dfSupBannerCheck();
+      return;
+    }
+    if(dfSupBanner.isStaff&&dfPollDue(dfSupBanner,60))dfSupBannerCheck(); // about every 2 minutes
+  },2000);
+}
+// ---- END SUPERVISOR REVIEW BANNER ----
+
 // ---- STAND-IN PAY APPROVAL (operations manager and super admin) ----
 var DF_STANDIN_VIEW='pending';
 async function dfRenderStandins(box){
@@ -21298,5 +21346,6 @@ async function dfRenderPayoutsHub(content,opts){
 dfInitMail();
 dfInitReviewLock();
 dfInitTutorLock();
+dfInitSupBanner();
 dfInitStudentLock();
 render();
