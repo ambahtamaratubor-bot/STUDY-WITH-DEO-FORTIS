@@ -163,12 +163,16 @@ h2.big{font-family:'Playfair Display',serif;font-size:clamp(32px,5vw,56px);font-
 .skel-line.xl{height:28px;}
 .skel-circle{border-radius:50%;}
 .skel-card{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:20px;}
+.df-spin-box{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:48px 16px;text-align:center;font-size:14px;color:var(--muted,#999);}
+.df-spin-full{position:fixed;inset:0;z-index:5000;background:var(--bg,#0F0E0A);}
+.df-spin{width:44px;height:44px;border-radius:50%;border:4px solid rgba(184,146,46,.25);border-top-color:#B8922E;animation:dfSpin .8s linear infinite;}
+@keyframes dfSpin{to{transform:rotate(360deg)}}
 </style>
 <script>(function(){var t=localStorage.getItem('theme');document.documentElement.setAttribute('data-theme',t==='light'?'light':'dark');})()</script>
 </head>
 <body>
 <div class="page-lines"></div>
-<div id="root"></div>
+<div id="root"><div class="df-spin-box df-spin-full" role="status"><div class="df-spin"></div><div>Loading Deo Fortis…</div></div></div>
 <script src="https://cdn.jsdelivr.net/npm/twemoji@14.0.2/dist/twemoji.min.js" crossorigin="anonymous"></script>
 <script src="app.js"></script>
 <script>

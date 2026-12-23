@@ -544,6 +544,21 @@ function ensureLoadingBarStyles(){
   st.textContent='@keyframes dfLoadBarSlide{0%{left:-40%;}100%{left:110%;}}';
   document.head.appendChild(st);
 }
+// Full-screen "please wait" so a slow sign-in never looks frozen.
+function dfSpinner(label){
+  return h('div',{cls:'df-spin-box',role:'status'},[h('div',{cls:'df-spin'}),h('div',{},[label])]);
+}
+var dfBusyEl=null,dfBusyT=null;
+function dfBusy(label){
+  clearTimeout(dfBusyT);
+  if(dfBusyEl){dfBusyEl.remove();dfBusyEl=null;}
+  if(!label)return;
+  dfBusyEl=dfSpinner(label);dfBusyEl.classList.add('df-spin-full');document.body.append(dfBusyEl);
+  dfBusyT=setTimeout(function(){
+    if(!dfBusyEl)return;
+    dfBusyEl.append(h('div',{},['This is taking longer than usual. Check your internet.']),btn('Reload','btn-outline',function(){location.reload();}));
+  },20000);
+}
 function makeLoadingBar(label){
   ensureLoadingBarStyles();
   var wrap=div({style:{display:'none',marginTop:'12px',width:'100%'}});
@@ -664,6 +679,7 @@ for(var _try=0;_try<3&&!data;_try++){
 if(!data&&netFail){
   // Connection problem, not a bad session. Stay signed in and try again when the app comes back to the foreground.
   console.warn('getProfile: connection problem, keeping the session');
+  dfBusy();
   try{dfToast('Connection problem. Reconnecting...');}catch(e){}
   return;
 }
@@ -4189,6 +4205,7 @@ if(!S.user){
   }
 }
 root.innerHTML='';
+dfBusy();
 if(!S.user)removeGlobalStreakBanner();
 function theory(){
 const page=div({cls:'dash-page'});
@@ -9071,8 +9088,9 @@ const loginBtn=btn('Log In','btn-gold',async()=>{
   loginBtn.textContent='Logging in...';
   loginBtn.disabled=true;
   loginLoadingBar.show();
+  dfBusy('Signing you in\u2026');
   const{data,error}=await sb.auth.signInWithPassword({email:emailI.value,password:passI.value});
-  if(error){errEl.classList.remove('hidden');errEl.textContent=error.message;loginBtn.textContent='Log In';loginBtn.disabled=false;loginLoadingBar.hide();return;}
+  if(error){dfBusy();errEl.classList.remove('hidden');errEl.textContent=error.message;loginBtn.textContent='Log In';loginBtn.disabled=false;loginLoadingBar.hide();return;}
 },{style:{width:'100%',marginBottom:'16px'}});
 const loginLoadingBar=makeLoadingBar('Signing you in\u2026');
 passI.onkeydown=e=>{if(e.key==='Enter')loginBtn.click();};
@@ -11951,6 +11969,7 @@ const aN=div({style:{background:'var(--nav-bg)',borderBottom:'1px solid var(--bo
 const aNRight=div({style:{display:'flex',gap:'8px'}},[makeThemeBtn(),btn('Notifications','btn-outline',function(){dfOpenSettings();},{style:{padding:'8px 16px'}}),btn('← Site','btn-outline',()=>go('landing'),{style:{padding:'8px 16px'}})]);aN.append(dfLogo(),aNRight);
 page.append(aN);
 if(dfXmasActive())page.append(dfXmasStrip());
+const panelWait=dfSpinner('Loading your panel\u2026');page.append(panelWait);
 const tabs=div({style:{display:'none'}});
 const content=div({cls:'inner-md',style:{padding:'24px'}});
 let curTab='settings';
@@ -11978,7 +11997,7 @@ try{var _crow=await sb.from('admin_roles').select('is_training_coord').eq('user_
 // Tutor training: a tutor with training switched on sees only the training pages until the observation is marked complete.
 if(panelIsTutor&&!panelIsSuperAdmin){
   var _trSt=await dfTrainingStatus();
-  if(_trSt&&['training','choose_class','observing'].indexOf(_trSt.stage)!==-1){await dfRenderTrainingPage(_trSt,page,showAdminPanel);return;}
+  if(_trSt&&['training','choose_class','observing'].indexOf(_trSt.stage)!==-1){panelWait.remove();await dfRenderTrainingPage(_trSt,page,showAdminPanel);return;}
 }
 if(panelIsTutor){
   if(!panelIsSuperAdmin){await dfTutorBankGate();await dfTrainingAfterGate(page);} // super admin bypasses the payout-details lock
@@ -12084,6 +12103,7 @@ const adminLayout=div({cls:'df-admin-layout',style:{display:'flex',minHeight:'ca
 const _adminWn=dfWhatsNewCard('admin',{superAdmin:panelIsSuperAdmin,tutor:panelIsTutor,availability:(panelIsSuperAdmin||panelTeamRole==='manager')});
 const _adminPa=dfPushAnnounceCard(true);
 adminLayout.append(sidebar,div({style:{flex:'1',overflowY:'auto'}},[tabs,_adminPa?div({style:{padding:'20px 24px 0'}},[_adminPa]):null,_adminWn?div({style:{padding:'20px 24px 0'}},[_adminWn]):null,(panelIsTutor?(function(){try{return div({style:{padding:'20px 24px 0'}},[dfTutorWrappedCard()]);}catch(_te){console.error('Tutor Wrapped card',_te);return null;}})():null),content]));
+panelWait.remove();
 page.append(adminLayout);
 let currentFilter='pending';
 async function loadTab(tab){
@@ -15191,6 +15211,14 @@ function openStudent(s){
 }
 paintSub();
 renderStudents();
+if(window._dfOpenStudent){
+  var wanted=window._dfOpenStudent;window._dfOpenStudent=null;
+  dfBusy('Opening the profile\u2026');
+  try{
+    var found=(await fetchEnrolled()).find(function(x){return x.user_id===wanted;});
+    if(found)openStudent(found);else alert('That student is no longer in the active tutoring list.');
+  }finally{dfBusy();}
+}
 return;
 }
 if(tab==='recalls'){
@@ -16079,7 +16107,10 @@ subCard.append(actions);rCard.append(subCard);
 content.append(rCard);
 })();
 }
-if(tab==='supervisor'){await dfRenderSupervisorTab(content,panelIsSuperAdmin);return;}
+if(tab==='supervisor'){
+  var openProfile=(panelIsSuperAdmin||panelIsTutor)?function(id){window._dfOpenStudent=id;curTab='tutoring';loadTab('tutoring');setActiveTab('tutoring');}:null;
+  await dfRenderSupervisorTab(content,panelIsSuperAdmin,openProfile);return;
+}
 if(tab==='weekly'){await dfRenderWeeklyTab(content);return;}
 if(tab==='meetings'){
 await dfFortisMeetings(content);
@@ -17829,7 +17860,7 @@ function dfWeeklyLockItem(it){
 }
 // ---- END WEEKLY FRIDAY UPDATE ----
 
-async function dfRenderSupervisorTab(box,isSuper){
+async function dfRenderSupervisorTab(box,isSuper,openProfile){
   box.innerHTML='';
   var wrap=div({style:{padding:'20px 16px',maxWidth:'900px'}},[h('h2',{style:{fontFamily:"'Plus Jakarta Sans',sans-serif",fontSize:'20px',marginBottom:'6px'}},['Supervisor'])]);
   box.append(wrap);
@@ -17841,7 +17872,7 @@ async function dfRenderSupervisorTab(box,isSuper){
   var locks=res[1].data||[];
   var tutorName={};tutors.forEach(function(t){tutorName[t.id]=t.name;});
   var plans=(res[2].data||[]).filter(function(p){return tutorName[p.tutor_id];});
-  var again=function(){dfRenderSupervisorTab(box,isSuper);};
+  var again=function(){dfRenderSupervisorTab(box,isSuper,openProfile);};
   var weekly=res[3].data||[];
   var missing=weekly.filter(function(t){return t.overdue.length;}).length;
 
@@ -17873,6 +17904,7 @@ async function dfRenderSupervisorTab(box,isSuper){
   function studentCard(st,t){
     var w=dfWorstStatus(st.flags);
     var kids=[h('div',{style:{fontWeight:'600',fontSize:'14px'}},[st.name]),h('div',{style:{fontSize:'12px',color:'var(--dim)'}},['Tutor: '+t.name])];
+    if(openProfile)kids.push(div({style:{marginTop:'8px'}},[dfSupBtn('Open profile','btn-gold',function(){openProfile(st.id);})]));
     (st.flags||[]).forEach(function(f){kids.push(h('div',{style:{fontSize:'13px',marginTop:'6px'}},[f.reason||DF_STATUS[f.colour].label]));});
     var r=st.report,more=[];
     (st.scores||[]).forEach(function(x){more.push(dfSupNote((x.title||'Assessment')+': '+x.score+'/'+x.total+' ('+Math.round(100*x.score/x.total)+'%)'));});
@@ -17994,7 +18026,7 @@ async function dfRecordingBlob(r,onStep){
   return new Blob(parts,{type:r.mime});
 }
 async function dfRenderRecordings(box){
-  var search=h('input',{cls:'input',type:'search',placeholder:'Search by student or tutor name',style:{width:'100%',color:'var(--text)',marginBottom:'12px',boxSizing:'border-box'}});
+  var search=h('input',{cls:'input',type:'search',placeholder:'Search by student, meeting, tutor or date',style:{width:'100%',color:'var(--text)',marginBottom:'12px',boxSizing:'border-box'}});
   var list=div({},[dfSupNote('Loading\u2026')]);
   box.append(search,dfSupNote('Recordings are deleted 30 days after the class.'),list);
   var res=await sb.rpc('supervisor_recordings');
@@ -18004,7 +18036,10 @@ async function dfRenderRecordings(box){
     var when=new Date(r.started_at);
     var left=Math.max(0,Math.ceil((when.getTime()+30*86400000-Date.now())/86400000));
     var msg=dfSupNote(''),player=div({},[]),busy=false;
-    var name=('Class '+r.student_name+' '+when.toISOString().slice(0,10)).replace(/[^\w .-]/g,'')+(r.mime.indexOf('mp4')>-1?'.mp4':'.webm');
+    var meeting=/^TEAM-/.test(r.student_name);
+    var what=meeting?'Team meeting: '+r.student_name.slice(5).replace(/-/g,' ').toLowerCase():'Class: '+r.student_name;
+    var started=when.toLocaleString(undefined,{weekday:'short',day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'});
+    var name=(what+' '+when.toISOString().slice(0,16).replace('T',' ').replace(':','-')).replace(/[^\w .-]/g,'')+(r.mime.indexOf('mp4')>-1?'.mp4':'.webm');
     async function load(then){
       if(busy)return;busy=true;
       try{var blob=await dfRecordingBlob(r,function(t){msg.textContent=t;});msg.textContent='';then(URL.createObjectURL(blob));}
@@ -18012,9 +18047,9 @@ async function dfRenderRecordings(box){
       busy=false;
     }
     var card=dfSupCard([
-      h('div',{style:{fontWeight:'600',fontSize:'14px'}},[r.student_name]),
-      dfSupNote('Tutor: '+r.tutor_name),
-      dfSupNote(when.toLocaleString()+' \u00b7 '+Math.max(1,Math.round(r.bytes/1048576))+' MB \u00b7 '+left+' day'+(left===1?'':'s')+' left'+(r.ended?'':' \u00b7 not finished')),
+      h('div',{style:{fontWeight:'600',fontSize:'14px'}},[what]),
+      dfSupNote((meeting?'Host: ':'Tutor: ')+r.tutor_name),
+      dfSupNote('Started '+started+' \u00b7 '+Math.max(1,Math.round(r.bytes/1048576))+' MB \u00b7 '+left+' day'+(left===1?'':'s')+' left'+(r.ended?'':' \u00b7 not finished')),
       div({style:{display:'flex',gap:'8px',flexWrap:'wrap',marginTop:'8px'}},[
         dfSupBtn('Watch','btn-gold',function(){load(function(url){
           player.replaceChildren(h('video',{controls:'controls',playsinline:'playsinline',src:url,style:{width:'100%',marginTop:'10px',borderRadius:'6px'}},[]));
@@ -18024,12 +18059,12 @@ async function dfRenderRecordings(box){
         });})
       ]),msg,player
     ]);
-    return {el:card,key:(r.student_name+' '+r.tutor_name).toLowerCase()};
+    return {el:card,key:(what+' '+r.tutor_name+' '+started).toLowerCase()};
   });
   function filter(){
     var q=search.value.trim().toLowerCase();
     var hits=cards.filter(function(c){return c.key.indexOf(q)>-1;});
-    list.replaceChildren.apply(list,hits.length?hits.map(function(c){return c.el;}):[dfSupNote(rows.length?'No recording matches that name.':'No recordings yet.')]);
+    list.replaceChildren.apply(list,hits.length?hits.map(function(c){return c.el;}):[dfSupNote(rows.length?'No recording matches that search.':'No recordings yet.')]);
   }
   search.addEventListener('input',filter);
   filter();

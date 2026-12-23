@@ -5,7 +5,7 @@
 // it never intercepts Supabase requests, which app.js already handles its
 // own way (see the offline flashcard cache + pending-sync queue).
 
-const CACHE_NAME='deo-fortis-shell-v1';
+const CACHE_NAME='deo-fortis-shell-v2';
 
 const SHELL_ASSETS=[
   '/',
@@ -52,21 +52,25 @@ self.addEventListener('fetch',function(event){
   // fail fast and app.js's own fallback logic can take over.
   if(url.hostname.indexOf('supabase.co')!==-1)return;
 
-  // Stale-while-revalidate for everything else (the app shell + fonts +
-  // CDN libraries): serve the cached copy instantly if we have one (this
-  // is what makes an offline cold launch possible), while quietly
-  // fetching a fresh copy in the background for next time. If there's no
-  // cached copy yet, fall back to the network.
+  // Our own files: ask the network first, so an update shows at once. The saved
+  // copy is used only when the network is down or takes more than 4 seconds.
+  // Fonts and CDN libraries: saved copy first, refreshed quietly for next time.
+  var ours=url.origin===self.location.origin;
   event.respondWith(
     caches.match(req).then(function(cached){
-      var networkFetch=fetch(req).then(function(res){
+      var networkFetch=fetch(req,ours?{cache:'no-cache'}:undefined).then(function(res){
         if(res&&res.status===200){
           var copy=res.clone();
           caches.open(CACHE_NAME).then(function(cache){cache.put(req,copy);});
         }
         return res;
-      }).catch(function(){return cached;});
-      return cached||networkFetch;
+      });
+      if(!cached)return networkFetch;
+      if(!ours){networkFetch.catch(function(){});return cached;}
+      return Promise.race([
+        networkFetch.catch(function(){return cached;}),
+        new Promise(function(ok){setTimeout(function(){ok(cached);},4000);})
+      ]);
     })
   );
 });
