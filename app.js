@@ -16027,14 +16027,9 @@ await renderPaymentsMaster(content);
 content.append(card);
 }
 if(tab==='earnings'){
-if(!panelHasBonus){await dfRenderTutorEarnings(content);return;}
-content.innerHTML='';
-var _bonusBox=div({style:{marginBottom:'28px'}}),_payBox=div({});
-content.append(_bonusBox,_payBox);
-await dfRenderMgmtEarnings(_bonusBox);
-var _hasPay=panelIsTutor;
-if(!_hasPay){try{var _se=await sb.rpc('my_staff_earnings');_hasPay=!!(_se&&_se.data&&_se.data.eligible);}catch(e){}}
-if(_hasPay)await dfRenderTutorEarnings(_payBox);
+var _bonusOnly=panelHasBonus&&!panelIsTutor;
+if(_bonusOnly){try{var _se=await sb.rpc('my_staff_earnings');if(_se&&_se.data&&_se.data.eligible)_bonusOnly=false;}catch(e){}}
+if(_bonusOnly)await dfRenderBonusEarnings(content);else await dfRenderTutorEarnings(content);
 return;
 }
 if(tab==='mgmtbonus'){
@@ -20271,65 +20266,16 @@ var DF_PKG_TIERS=[
 ];
 var DF_BONUS_SLOTS=[['super_admin','Super Admin bonus'],['m1','Manager 1 bonus'],['m2','Manager 2 bonus'],['m3','Manager 3 bonus']];
 
-async function dfRenderMgmtEarnings(box){
+// For someone whose only earnings here are bonuses: the same My Earnings page, with the Bonuses card.
+async function dfRenderBonusEarnings(content){
   dfPayoutStyles();
-  box.innerHTML='';
-  var res=await sb.rpc('my_mgmt_earnings');
-  if(res.error){box.append(h('p',{style:{color:'#ff6b6b',fontSize:'12px'}},['Could not load bonus earnings: '+res.error.message]));return;}
-  var d=res.data||{};if(!d.eligible)return;
-  var wrap=div({cls:'df-pay'});box.append(wrap);
-  wrap.append(h('h2',{style:{fontSize:'26px',marginBottom:'8px'}},['My Earnings \u00b7 Management bonus']),h('p',{cls:'muted',style:{fontSize:'13px',marginBottom:'16px',lineHeight:'1.7'}},['A bonus stays pending until the student\u2019s paid tutoring cycle is completed, then moves to your available balance.']));
-  var avail=Number(d.available||0),min=Number(d.minimum||30000);
-  var grid=div({style:{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(150px,1fr))',gap:'10px',marginBottom:'14px'}});
-  [['Total accumulated',d.total],['Pending (cycle in progress)',d.pending],['Available balance',d.available],['Pending requests',d.requested],['Previously paid',d.paid]].forEach(function(x){
-    grid.append(div({cls:'card',style:{padding:'14px'}},[h('div',{cls:'df-eyebrow',style:{color:'var(--muted)',marginBottom:'6px'}},[x[0]]),h('div',{cls:'df-amt',style:{fontSize:'22px',color:'var(--gold)'}},[dfNaira(x[1])])]));
-  });
-  wrap.append(grid);
-
-  var openReq=(d.requests||[]).some(function(r){return r.status==='requested'||r.status==='processing';});
-  var can=avail>=min&&!openReq;
-  var card=div({cls:'card',style:{padding:'18px',marginBottom:'14px',borderLeft:'4px solid #B8922E'}});
-  var amt=h('input',{cls:'input',type:'number',min:'1',max:String(avail),step:'0.01',value:can?String(avail):'',style:{maxWidth:'220px',marginRight:'10px'}});
-  var msg=h('div',{style:{fontSize:'12px',marginTop:'10px',color:'#ff6b6b'}});
-  var go=btn('Request Payment','btn-gold',async function(){
-    var v=Number(amt.value);
-    if(!v||v<=0||v>avail){msg.textContent='Enter an amount up to '+dfNaira(avail)+'.';return;}
-    if(!confirm('Request payment of '+dfNaira(v)+'?'))return;
-    go.disabled=true;go.textContent='Requesting\u2026';
-    var r=await dfPayoutFn({action:'request_bonus',amount:v});
-    if(!r.ok){go.disabled=false;go.textContent='Request Payment';msg.textContent=r.error||'Could not request.';return;}
-    dfRenderMgmtEarnings(box);
-  });
-  if(!can){go.disabled=true;go.style.opacity='0.5';amt.disabled=true;}
-  card.append(amt,go);
-  if(avail<min)card.append(h('div',{style:{fontSize:'12px',color:'var(--muted)',marginTop:'10px'}},[dfNaira(avail)+' available. You need '+dfNaira(min-avail)+' more to reach the minimum withdrawal threshold.']));
-  else if(openReq)card.append(h('div',{style:{fontSize:'12px',color:'var(--muted)',marginTop:'10px'}},['You already have a payment request in progress.']));
-  card.append(msg);wrap.append(card);
-
-  function fold(title,rows,empty){
-    var c=div({cls:'card',style:{padding:'16px',marginBottom:'14px'}}),b=div({style:{display:'none',marginTop:'8px'}});
-    var head=h('h3',{style:{fontSize:'16px',margin:'0',cursor:'pointer'}},[title+' ('+rows.length+') \u25be']);
-    head.onclick=function(){b.style.display=b.style.display==='none'?'block':'none';};
-    if(!rows.length)b.append(h('p',{style:{fontSize:'12px',color:'var(--dim)'}},[empty]));
-    rows.forEach(function(r){b.append(r);});
-    c.append(head,b);return c;
-  }
-  var line={display:'flex',justifyContent:'space-between',alignItems:'center',gap:'10px',flexWrap:'wrap',padding:'9px 0',borderTop:'1px solid var(--border)',fontSize:'12px'};
-  wrap.append(fold('Payment requests',(d.requests||[]).map(function(r){
-    var right=div({style:{display:'flex',gap:'8px',alignItems:'center'}},[dfReqBadge(r.status)]);
-    if(r.status==='requested')right.append(btn('Cancel','btn-outline',async function(){
-      if(!confirm('Cancel this request? The amount returns to your available balance.'))return;
-      var x=await sb.rpc('cancel_mgmt_bonus_request',{p_id:r.id});
-      if(x.error){alert(x.error.message);return;}
-      dfRenderMgmtEarnings(box);
-    },{style:{fontSize:'10px',padding:'5px 10px'}}));
-    if(r.status==='paid'&&r.receipt_url)right.append(h('a',{href:r.receipt_url,target:'_blank',rel:'noopener',style:{color:'var(--gold)'}},['Receipt']));
-    return div({style:line},[div({},[h('div',{cls:'df-amt',style:{fontSize:'14px'}},[dfNaira(r.total_amount)]),h('div',{style:{color:'var(--muted)'}},['Requested '+dfFmtDay(r.requested_at)+(r.reject_reason?' \u00b7 Reason: '+r.reject_reason:'')])]),right]);
-  }),'No requests yet.'));
-  wrap.append(fold('Bonus records',(d.bonuses||[]).map(function(b){
-    var label=b.status==='released'?'Released':b.status==='void'?'Cancelled':'Pending \u2013 Student Cycle In Progress';
-    return div({style:line},[div({},[h('div',{style:{color:'var(--text)'}},[b.student+' \u00b7 cycle '+b.cycle_no]),h('div',{style:{color:'var(--muted)'}},[(b.start?dfFmtDay(b.start)+' \u2013 '+dfFmtDay(b.end):'Cycle not started')+' \u00b7 '+label])]),h('div',{cls:'df-amt',style:{fontSize:'14px'}},[b.amount==null?'Amount not set':dfNaira(b.amount)])]);
-  }),'No bonus records yet.'));
+  content.innerHTML='';
+  content.append(h('h2',{style:{fontFamily:"'Playfair Display',Georgia,serif",fontWeight:'600',fontSize:'26px',marginBottom:'8px'}},['My Earnings']));
+  var wrap=div({cls:'df-pay'},[skelCard([['40%'],['70%']])]);content.append(wrap);
+  var card=null;
+  try{card=await dfBonusCard(function(){dfRenderBonusEarnings(content);});}catch(e){console.warn('bonus card',e);}
+  wrap.innerHTML='';
+  wrap.append(card||h('p',{style:{fontSize:'13px',color:'var(--muted)'}},['No bonuses yet.']));
 }
 
 async function dfRenderMgmtBonusAdmin(content){
@@ -20667,7 +20613,7 @@ async function dfRenderTutorEarnings(content){
   }
   wrap.append(balCard);
   try{var _sc=await dfMyStandinCard();if(_sc)wrap.append(_sc);}catch(e){console.warn('stand-in card',e);}
-  try{var _bc=await dfTutorBonusCard(function(){dfRenderTutorEarnings(content);});if(_bc)wrap.append(_bc);}catch(e){console.warn('bonus card',e);}
+  try{var _bc=await dfBonusCard(function(){dfRenderTutorEarnings(content);});if(_bc)wrap.append(_bc);}catch(e){console.warn('bonus card',e);}
 
   var up=div({cls:'card',style:{padding:'16px',marginBottom:'18px'}});
   up.append(h('h3',{style:{fontSize:'17px',margin:'0 0 4px'}},['Upcoming payouts']),h('p',{style:{fontSize:'12px',color:'var(--muted)',lineHeight:'1.7',margin:'0 0 8px'}},['Cycles still in progress. Each one becomes available to request the day after it ends. Amounts are projected and can change with stand-in classes.']));
@@ -20782,6 +20728,7 @@ async function dfRenderStaffEarnings(content,info){
   });
   if(!open.length||balance<=0){reqBtn.disabled=true;reqBtn.style.opacity='0.5';}
   balCard.append(reqBtn,msg);wrap.append(balCard);
+  try{var _bc=await dfBonusCard(function(){dfRenderStaffEarnings(content,info);});if(_bc)wrap.append(_bc);}catch(e){console.warn('bonus card',e);}
 
   var dl=Number(info.days_left);
   var when=dl<=0?'today':(dl===1?'tomorrow':'in '+dl+' days');
@@ -20828,54 +20775,71 @@ async function dfRenderStaffEarnings(content,info){
 }
 
 
-// ---- Tutor screen: bonuses (can only be withdrawn on the 12th of the month, Lagos time) ----
-function dfLagosToday(){
-  var p=new Date().toLocaleDateString('en-CA',{timeZone:'Africa/Lagos'}).split('-').map(Number);
-  return {y:p[0],m:p[1],d:p[2]};
-}
-function dfNext12(t){
-  var y=t.y,m=t.m;
-  if(t.d>12){m++;if(m>12){m=1;y++;}}
-  var iso=y+'-'+String(m).padStart(2,'0')+'-12';
-  var days=Math.round((Date.UTC(y,m-1,12)-Date.UTC(t.y,t.m-1,t.d))/86400000);
-  return {iso:iso,days:days};
-}
-async function dfTutorBonusCard(onDone){
-  var r=await sb.from('payout_bonuses').select('*').eq('tutor_id',S.user.id).order('created_at',{ascending:false});
-  if(r.error||!(r.data||[]).length)return null;
-  var list=r.data;
-  var avail=list.filter(function(b){return b.status==='unpaid';});
-  var reqd=list.filter(function(b){return b.status==='requested';});
-  var availTotal=avail.reduce(function(s,b){return s+Number(b.amount||0);},0);
-  var reqTotal=reqd.reduce(function(s,b){return s+Number(b.amount||0);},0);
-  var today=dfLagosToday();var isDay=today.d===12;var nx=dfNext12(today);
+// ---- My Earnings: one Bonuses card. Added bonuses and management bonuses share one balance and one request. ----
+async function dfBonusCard(onDone){
+  var res=await Promise.all([
+    sb.from('payout_bonuses').select('*').eq('tutor_id',S.user.id).order('created_at',{ascending:false}),
+    sb.rpc('my_mgmt_earnings'),
+    sb.from('payout_requests').select('*').eq('tutor_id',S.user.id).eq('kind','bonus').order('requested_at',{ascending:false})
+  ]);
+  var list=res[0].data||[],mg=(res[1]&&res[1].data)||{},reqs=res[2].data||[];
+  var records=mg.eligible?(mg.bonuses||[]):[];
+  if(!list.length&&!records.length&&!reqs.length&&!mg.eligible)return null;
+  var min=Number(mg.minimum||30000);
+  var added=list.filter(function(b){return b.status==='unpaid';}).reduce(function(s,b){return s+Number(b.amount||0);},0);
+  var released=mg.eligible?Math.max(0,Number(mg.available||0)):0;
+  var avail=Math.round((added+released)*100)/100;
+  var waiting=mg.eligible?Number(mg.pending||0):0;
+  var open=reqs.filter(function(r){return r.status==='requested'||r.status==='processing';})[0];
+  var muted={fontSize:'12px',color:'var(--muted)',lineHeight:'1.7'};
   var card=div({cls:'card',style:{padding:'20px',marginBottom:'18px',borderLeft:'4px solid #B8922E'}});
   card.append(h('div',{style:{fontSize:'11px',letterSpacing:'2px',textTransform:'uppercase',color:'var(--muted)'}},['Bonuses']),
-    h('div',{cls:'df-amt',style:{fontSize:'34px',fontWeight:'600',color:'var(--gold)',margin:'8px 0 6px',lineHeight:'1.1'}},[dfNaira(availTotal)]),
-    h('div',{style:{fontSize:'12px',color:'var(--muted)',lineHeight:'1.7'}},[availTotal>0?'Available to withdraw':'No bonus available to withdraw right now'])
-  );
-  var msg=h('div',{style:{fontSize:'12px',marginTop:'10px',display:'none'}});
-  var wb=btn('Withdraw '+dfNaira(availTotal),'btn-gold',async function(){
-    if(!confirm('Withdraw '+dfNaira(availTotal)+' in bonuses? The team will be notified to pay you.'))return;
-    wb.disabled=true;wb.textContent='Requesting\u2026';
-    var x=await sb.rpc('request_bonus_withdrawal');
-    if(x.error){wb.disabled=false;wb.textContent='Withdraw '+dfNaira(availTotal);msg.style.display='block';msg.style.color='#ff6b6b';msg.textContent=x.error.message;return;}
+    h('div',{cls:'df-amt',style:{fontSize:'34px',fontWeight:'600',color:'var(--gold)',margin:'8px 0 6px',lineHeight:'1.1'}},[dfNaira(avail)]),
+    h('div',{style:muted},['Available to request']));
+  if(waiting>0)card.append(h('div',{style:muted},[dfNaira(waiting)+' more is waiting for students to finish their paid cycles.']));
+  var msg=h('div',{style:{fontSize:'12px',marginTop:'10px',display:'none',color:'#ff6b6b'}});
+  var go=btn('Request bonus payment','btn-gold',async function(){
+    if(!confirm('Request payment of '+dfNaira(avail)+' in bonuses?'))return;
+    go.disabled=true;go.textContent='Requesting\u2026';
+    var r=await dfPayoutFn({action:'request_bonus',amount:avail});
+    if(!r.ok){go.disabled=false;go.textContent='Request bonus payment';msg.style.display='block';msg.textContent=r.error||'Could not request.';return;}
     if(typeof onDone==='function')onDone();
   },{style:{marginTop:'10px'}});
-  if(availTotal<=0||!isDay){wb.disabled=true;wb.style.opacity='0.5';}
-  if(availTotal>0)card.append(wb);
-  card.append(msg);
-  card.append(h('p',{style:{fontSize:'12px',color:'var(--muted)',lineHeight:'1.7',margin:'10px 0 0'}},[isDay?'Today is bonus withdrawal day. You can withdraw until midnight.':'Bonuses can only be withdrawn on the 12th of each month. Next withdrawal day: '+dfFmtDay(nx.iso)+' ('+nx.days+' day'+(nx.days===1?'':'s')+' to go).']));
-  if(reqTotal>0)card.append(h('p',{style:{fontSize:'12px',color:'#4aa3ff',lineHeight:'1.7',margin:'6px 0 0'}},['Withdrawal requested: '+dfNaira(reqTotal)+'. The team will pay it and you will see it here as paid.']));
-  var hist=div({style:{marginTop:'14px'}});
-  list.forEach(function(b){
-    var st=b.status==='paid'?['Paid','#3ecf8e']:b.status==='requested'?['Requested','#4aa3ff']:['Available','#d4af37'];
-    hist.append(div({style:{display:'flex',justifyContent:'space-between',gap:'10px',flexWrap:'wrap',alignItems:'center',padding:'8px 0',borderTop:'1px solid var(--border)',fontSize:'12px'}},[
-      div({},[h('span',{cls:'df-amt',style:{fontSize:'14px',marginRight:'10px'}},[dfNaira(b.amount)]),h('span',{style:{color:'var(--text)'}},[b.reason||'Bonus']),h('div',{style:{color:'var(--dim)',fontSize:'11px',marginTop:'2px'}},['Added '+dfFmtDay(String(b.created_at).slice(0,10))+(b.status==='paid'&&b.paid_at?' \u00b7 Paid '+dfFmtDay(String(b.paid_at).slice(0,10)):'')])]),
-      div({style:{display:'flex',gap:'8px',alignItems:'center'}},[h('span',{style:{display:'inline-block',fontSize:'10px',fontWeight:'700',letterSpacing:'1px',textTransform:'uppercase',padding:'3px 9px',borderRadius:'10px',border:'1px solid '+st[1],color:st[1]}},[st[0]]),b.status==='paid'&&b.receipt_url?h('a',{href:b.receipt_url,target:'_blank',rel:'noopener',style:{color:'var(--gold)'}},['Receipt']):null])
-    ]));
-  });
-  card.append(hist);
+  if(open||avail<min){go.disabled=true;go.style.opacity='0.5';}
+  card.append(go,msg);
+  if(open)card.append(h('p',{style:{fontSize:'12px',color:'#4aa3ff',lineHeight:'1.7',margin:'10px 0 0'}},[(open.status==='processing'?'Approved and processing: ':'Waiting for approval: ')+dfNaira(open.total_amount)+'.']));
+  else if(avail<min)card.append(h('p',{style:Object.assign({margin:'10px 0 0'},muted)},['You can request once your bonuses reach '+dfNaira(min)+'. '+dfNaira(min-avail)+' to go.']));
+
+  var line={display:'flex',justifyContent:'space-between',alignItems:'center',gap:'10px',flexWrap:'wrap',padding:'9px 0',borderTop:'1px solid var(--border)',fontSize:'12px'};
+  function item(amount,title,sub,extra){
+    return div({style:line},[div({},[h('span',{cls:'df-amt',style:{fontSize:'14px',marginRight:'10px'}},[amount]),h('span',{style:{color:'var(--text)'}},[title]),h('div',{style:{color:'var(--dim)',fontSize:'11px',marginTop:'2px'}},[sub])]),div({style:{display:'flex',gap:'8px',alignItems:'center'}},extra)]);
+  }
+  function receipt(x){return x.status==='paid'&&x.receipt_url?h('a',{href:x.receipt_url,target:'_blank',rel:'noopener',style:{color:'var(--gold)'}},['Receipt']):null;}
+  function fold(title,rows){
+    if(!rows.length)return;
+    var body=div({style:{display:'none',marginTop:'8px'}},rows);
+    var head=h('div',{style:{fontSize:'13px',color:'var(--gold)',cursor:'pointer',marginTop:'14px'}},[title+' ('+rows.length+') \u25be']);
+    head.onclick=function(){body.style.display=body.style.display==='none'?'block':'none';};
+    card.append(head,body);
+  }
+  var rows=list.map(function(b){
+    var st=b.status==='paid'?'Paid':b.status==='requested'?'Requested':'Available';
+    return item(dfNaira(b.amount),b.reason||'Bonus','Added '+dfFmtDay(b.created_at)+' \u00b7 '+st,[receipt(b)]);
+  }).concat(records.map(function(b){
+    var st=b.status==='released'?'Earned':b.status==='void'?'Cancelled':'Waiting for the student\u2019s cycle to finish';
+    return item(b.amount==null?'Amount not set':dfNaira(b.amount),b.student+' \u00b7 cycle '+b.cycle_no,(b.start?dfFmtDay(b.start)+' \u2013 '+dfFmtDay(b.end)+' \u00b7 ':'')+st,[]);
+  }));
+  fold('Bonus records',rows);
+  fold('Bonus requests',reqs.map(function(r){
+    var extra=[dfReqBadge(r.status),receipt(r)];
+    if(r.status==='requested')extra.push(btn('Cancel','btn-outline',async function(){
+      if(!confirm('Cancel this request? The amount returns to your available bonuses.'))return;
+      var x=await sb.rpc('cancel_mgmt_bonus_request',{p_id:r.id});
+      if(x.error){alert(x.error.message);return;}
+      if(typeof onDone==='function')onDone();
+    },{style:{fontSize:'10px',padding:'5px 10px'}}));
+    return item(dfNaira(r.total_amount),'Requested '+dfFmtDay(r.requested_at),r.reject_reason?'Reason: '+r.reject_reason:(r.paid_at?'Paid '+dfFmtDay(r.paid_at):''),extra);
+  }));
   return card;
 }
 
@@ -21103,7 +21067,7 @@ function dfPhStyles(){
 async function dfPayoutOpenCount(){
   var a=await sb.from('payout_requests').select('id',{count:'exact',head:true}).in('status',['requested','processing']);
   var b=await sb.from('staff_payouts').select('id',{count:'exact',head:true}).neq('status','paid').or('archived.is.null,archived.eq.false');
-  var c=await sb.from('payout_bonuses').select('tutor_id').eq('status','requested');
+  var c=await sb.from('payout_bonuses').select('tutor_id').eq('status','requested').is('request_id',null);
   var bg=c.error?0:new Set((c.data||[]).map(function(x){return x.tutor_id;})).size;
   return (a.count||0)+(b.count||0)+bg;
 }
@@ -21131,6 +21095,7 @@ async function dfPhLoad(){
   D.asg=res[3].data||[];
   (res[4].data||[]).forEach(function(r){D.rates[r.tier]=r;});
   if(res[5].error)D.bonusOk=false;else D.bonuses=res[5].data||[];
+  var _mo=await sb.rpc('mgmt_bonus_owed');D.mgmtOwed=Number((_mo&&_mo.data)||0);
   D.done={};(res[7].data||[]).forEach(function(x){if(x.active===false||x.completed_at)D.done[x.user_id]=true;});
   D.staffOpen=(res[6].data||[]).filter(function(s){return s.status!=='paid'&&!s.archived;}).length;
   var ids=[];
@@ -21164,7 +21129,7 @@ async function dfRenderPayoutsHub(content,opts){
   function unpaidBonuses(tid){return D.bonuses.filter(function(b){return b.tutor_id===tid&&b.status!=='paid';});}
   function bonusGroups(){
     var m={},out=[];
-    D.bonuses.forEach(function(b){if(b.status!=='requested')return;if(!m[b.tutor_id]){m[b.tutor_id]={tid:b.tutor_id,items:[],total:0};out.push(m[b.tutor_id]);}m[b.tutor_id].items.push(b);m[b.tutor_id].total+=Number(b.amount||0);});
+    D.bonuses.forEach(function(b){if(b.status!=='requested'||b.request_id)return;if(!m[b.tutor_id]){m[b.tutor_id]={tid:b.tutor_id,items:[],total:0};out.push(m[b.tutor_id]);}m[b.tutor_id].items.push(b);m[b.tutor_id].total+=Number(b.amount||0);});
     return out;
   }
   function openCount(){return byStatus('requested').length+byStatus('processing').length+D.staffOpen+bonusGroups().length;}
@@ -21184,7 +21149,7 @@ async function dfRenderPayoutsHub(content,opts){
   function reqHay(r){
     var b=D.bank[r.tutor_id]||{};
     var bon=unpaidBonuses(r.tutor_id).concat(D.bonuses.filter(function(x){return x.request_id===r.id;}));
-    return [nm(r.tutor_id),em(r.tutor_id),r.kind==='staff'?'staff recall':r.kind==='bonus'?'management bonus':'tutor',r.status,Number(r.total_amount||0),fmtDate(r.requested_at),String(r.requested_at||'').slice(0,10),fmtDate(r.paid_at),b.bank_name,b.account_name,b.account_number,r.reject_reason].concat(bon.map(function(x){return x.reason;}));
+    return [nm(r.tutor_id),em(r.tutor_id),r.kind==='staff'?'staff recall':r.kind==='bonus'?'bonus':'tutor',r.status,Number(r.total_amount||0),fmtDate(r.requested_at),String(r.requested_at||'').slice(0,10),fmtDate(r.paid_at),b.bank_name,b.account_name,b.account_number,r.reject_reason].concat(bon.map(function(x){return x.reason;}));
   }
 
   // ---- header (built once so the search box keeps focus) ----
@@ -21239,7 +21204,7 @@ async function dfRenderPayoutsHub(content,opts){
       stat('Pending',dfNaira(sum(pend,function(r){return r.total_amount;})+sum(bonusGroups(),function(g){return g.total;})),(pend.length+bonusGroups().length)+' request'+((pend.length+bonusGroups().length)===1?'':'s')+' to review'),
       stat('Processing',dfNaira(sum(proc,function(r){return r.total_amount;})),proc.length+' to pay'),
       stat('Paid this month',dfNaira(sum(paidMonth,function(r){return r.total_amount;})),paidMonth.length+' payout'+(paidMonth.length===1?'':'s')),
-      stat('Bonuses owed',D.bonusOk?dfNaira(sum(bo,function(b){return b.amount;})):'\u2014',D.bonusOk?bo.length+' unpaid'+(bonusGroups().length?' \u00b7 '+bonusGroups().length+' requested':''):'setup needed')
+      stat('Bonuses owed',D.bonusOk?dfNaira(sum(bo,function(b){return b.amount;})+D.mgmtOwed):'\u2014',D.bonusOk?bo.length+' added'+(D.mgmtOwed>0?' + management':'')+(bonusGroups().length?' \u00b7 '+bonusGroups().length+' requested':''):'setup needed')
     );
   }
   function paintTabs(){
@@ -21295,12 +21260,12 @@ async function dfRenderPayoutsHub(content,opts){
     var row=div({cls:'df-ph-row fade'});
     var ub=[];
     var ubTotal=sum(ub,function(b){return b.amount;});
-    var paidBon=r.status==='paid'?D.bonuses.filter(function(b){return b.request_id===r.id;}):[];
+    var paidBon=r.status==='paid'&&r.kind!=='bonus'?D.bonuses.filter(function(b){return b.request_id===r.id;}):[];
     var paidBonTotal=sum(paidBon,function(b){return b.amount;});
     var who=div({cls:'df-ph-id'},[
       div({cls:'df-ph-av'},[initial(tname)]),
       div({style:{minWidth:'0'}},[
-        div({cls:'df-ph-name'},[tname,r.kind==='staff'?h('span',{cls:'df-ph-chip',style:{marginLeft:'8px'}},['STAFF \u00b7 RECALLS']):null,r.kind==='bonus'?h('span',{cls:'df-ph-chip gold',style:{marginLeft:'8px'}},['MANAGEMENT BONUS']):null]),
+        div({cls:'df-ph-name'},[tname,r.kind==='staff'?h('span',{cls:'df-ph-chip',style:{marginLeft:'8px'}},['STAFF \u00b7 RECALLS']):null,r.kind==='bonus'?h('span',{cls:'df-ph-chip gold',style:{marginLeft:'8px'}},['BONUS']):null]),
         div({cls:'df-ph-meta'},[(em(r.tutor_id)?em(r.tutor_id)+' \u00b7 ':'')+'Requested '+fmtDate(r.requested_at)+(r.status==='paid'&&r.paid_at?' \u00b7 Paid '+fmtDate(r.paid_at):'')])
       ])
     ]);
@@ -21312,6 +21277,13 @@ async function dfRenderPayoutsHub(content,opts){
     ]);
     row.append(div({cls:'df-ph-head'},[who,amt]));
     row.append(div({style:{marginTop:'8px'}},[dfBankLine(D.bank[r.tutor_id])]));
+    if(r.kind==='bonus'){
+      // What the bonus request is made of, so it can be checked before approving.
+      var parts=D.bonuses.filter(function(b){return b.request_id===r.id;}).map(function(b){return dfNaira(b.amount)+(b.reason?' ('+b.reason+')':'');});
+      var fromMgmt=Number(r.total_amount||0)-Number(r.manual_amount||0);
+      if(fromMgmt>0)parts.unshift(dfNaira(fromMgmt)+' (management bonus from completed student cycles)');
+      if(parts.length)row.append(div({style:{fontSize:'12px',color:'var(--muted)',marginTop:'10px',lineHeight:'1.7'}},[h('b',{style:{color:'var(--gold)'}},['Made up of: ']),parts.join(', ')]));
+    }
 
     var detail=div({cls:'df-ph-detail',style:{display:'none'}});
     var breakdown=null;
@@ -21537,7 +21509,7 @@ async function dfRenderPayoutsHub(content,opts){
         var rt=div({style:{display:'flex',gap:'6px',alignItems:'center'}});
         rt.append(h('span',{cls:'df-ph-chip '+(isPaid?'green':'gold'),style:{marginRight:'0'}},[isPaid?'PAID':(isReq?'WITHDRAWAL REQUESTED':'UNPAID')]));
         if(isPaid&&b.receipt_url)rt.append(h('a',{href:b.receipt_url,target:'_blank',rel:'noopener',style:{color:'var(--gold)'}},['Receipt']));
-        if(!isPaid){
+        if(!isPaid&&!b.request_id){
           rt.append(
             btn('Mark paid','btn-outline',async function(){
               if(!confirm('Mark the '+dfNaira(b.amount)+' bonus for '+t.name+' as paid? Use this when you paid it on its own, outside a payout request.'))return;
@@ -21581,14 +21553,14 @@ async function dfRenderPayoutsHub(content,opts){
     }else if(state.tab==='paid'){
       var np=byStatus('paid').length,nr=byStatus('rejected').length;
       var chips=div({cls:'df-ph-chips'});
-      [['paid','Paid ('+np+')'],['rejected','Rejected ('+nr+')'],['bonuses','Bonuses ('+D.bonuses.filter(function(b){return b.status==='paid';}).length+')']].forEach(function(c){
+      [['paid','Paid ('+np+')'],['rejected','Rejected ('+nr+')'],['bonuses','Bonuses ('+(D.bonuses.filter(function(b){return b.status==='paid';}).length+byStatus('paid').filter(function(r){return r.kind==='bonus'&&Number(r.total_amount)-Number(r.manual_amount||0)>0;}).length)+')']].forEach(function(c){
         var p=h('button',{cls:'df-ph-pill'+(state.paidView===c[0]?' on':''),type:'button'},[c[1]]);
         p.addEventListener('click',function(){state.paidView=c[0];paintBody();});
         chips.append(p);
       });
       bodyEl.append(chips);
       if(state.paidView==='bonuses'){
-        var pb=D.bonuses.filter(function(b){return b.status==='paid'&&matches([nm(b.tutor_id),em(b.tutor_id),'bonus',Number(b.amount),b.reason,fmtDate(b.paid_at)]);});
+        var pb=D.bonuses.concat(byStatus('paid').filter(function(r){return r.kind==='bonus'&&Number(r.total_amount)-Number(r.manual_amount||0)>0;}).map(function(r){return{tutor_id:r.tutor_id,amount:Number(r.total_amount)-Number(r.manual_amount||0),reason:'Management bonus',status:'paid',paid_at:r.paid_at,receipt_url:r.receipt_url};})).filter(function(b){return b.status==='paid'&&matches([nm(b.tutor_id),em(b.tutor_id),'bonus',Number(b.amount),b.reason,fmtDate(b.paid_at)]);});
         bodyEl.append(h('p',{cls:'df-ph-hint'},['Bonuses already paid. Total: '+dfNaira(sum(pb,function(b){return b.amount;}))+'.']));
         if(!pb.length)bodyEl.append(div({cls:'df-ph-empty'},[state.q.trim()?'Nothing matches \u201c'+state.q.trim()+'\u201d.':'No bonuses paid yet.']));
         pb.forEach(function(b){
