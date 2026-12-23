@@ -3,13 +3,40 @@
   const $ = id => document.getElementById(id);
   const enc = new TextEncoder(), dec = new TextDecoder();
   const hands = new Set();
-  let room, role, roomName, started, tick, recorder, stoppedByHand = false, finishing = false;
+  let room, role, roomName, started, tick, recorder, stoppedByHand = false, finishing = false, uploading = false;
 
   // Icon buttons keep their words as a tooltip and for screen readers.
   const label = (id, text, state) => {
-    const b = $(id); b.title = text; b.setAttribute('aria-label', text);
+    const b = $(id); b.dataset.tip = text; b.setAttribute('aria-label', text);
     for (const [name, on] of Object.entries(state || {})) b.classList.toggle(name, on);
   };
+
+  // ---------- button names ----------
+  // Tapping or pointing at an icon shows its name for a moment.
+  const tip = Object.assign(document.createElement('div'), { id: 'tip', hidden: true });
+  tip.setAttribute('aria-hidden', 'true'); $('call').append(tip);
+  const REACTIONS = { '👍': 'Thumbs up', '👏': 'Applause', '❓': 'I have a question' };
+  let tipTimer;
+  function words(b, clicked) {
+    if (clicked && (b.id === 'mic' || b.id === 'cam'))
+      return (b.id === 'mic' ? 'Microphone ' : 'Camera ') + (b.classList.contains('off') ? 'on' : 'off');
+    if (b.id === 'pen') return clicked ? (b.getAttribute('aria-pressed') === 'true' ? 'Pen off' : 'Pen on') : 'Pen';
+    if (b.id === 'hand') return b.getAttribute('aria-pressed') === 'true' ? 'Lower hand' : 'Raise hand';
+    if (b.title) { b.dataset.tip = b.title; b.removeAttribute('title'); }   // one label, not two
+    return b.dataset.tip || REACTIONS[b.textContent];
+  }
+  function showTip(b, clicked) {
+    const text = words(b, clicked); if (!text) return;
+    clearTimeout(tipTimer); tip.textContent = text; tip.hidden = false;
+    const r = b.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
+    tip.style.left = Math.max(6, Math.min(innerWidth - w - 6, r.left + r.width / 2 - w / 2)) + 'px';
+    tip.style.top = (r.top > h + 12 ? r.top - h - 8 : r.bottom + 8) + 'px';
+    tipTimer = setTimeout(() => { tip.hidden = true; }, 1800);
+  }
+  const buttonOf = e => e.target.closest?.('button');
+  $('call').addEventListener('click', e => { const b = buttonOf(e); if (b) showTip(b, true); }, true);
+  $('call').addEventListener('pointerover', e => { const b = buttonOf(e); if (b && e.pointerType === 'mouse' && !b.contains(e.relatedTarget)) showTip(b); });
+  $('call').addEventListener('pointerout', e => { const b = buttonOf(e); if (b && e.pointerType === 'mouse' && !b.contains(e.relatedTarget)) tip.hidden = true; });
 
   // ---------- join ----------
   const q = new URLSearchParams(location.hash.slice(1));
@@ -23,19 +50,35 @@
   const Up = window.FortisUpload;
   let upTimer;
   // Finish any class upload that was cut off, then offer whatever is still only on this device.
-  (Up ? Up.resume().catch(() => 0) : Promise.resolve(0)).then(() => Rec.pending()).then(n => { if ($('recover')) $('recover').hidden = !n; });
-  $('recoverSave').onclick = async () => { await Rec.saveAll(); $('recoverDrop').textContent = 'Delete the copy on this device'; };
-  $('recoverDrop').onclick = async () => { if (confirm('Delete the recording kept on this device?')) { await Rec.clear(); $('recover').hidden = true; } };
+  const showWaiting = () => Rec.pending().then(n => { if ($('recover')) $('recover').hidden = !n; });
+  (Up ? Up.resume().catch(() => 0) : Promise.resolve(0)).then(showWaiting);
+  $('recoverUpload').onclick = async () => {
+    $('recoverUpload').disabled = true; $('recoverText').textContent = 'Uploading. Keep this page open…';
+    if (Up) await Up.resume(15000);
+    $('recoverUpload').disabled = false;
+    $('recoverText').textContent = (Up && Up.problem()) ? 'Not uploaded: ' + Up.problem() : 'A recording on this device has not been uploaded yet.';
+    showWaiting();
+  };
+  $('recoverSave').onclick = () => Rec.saveAll();
+
+  // Show that something is happening while the room is being reached.
+  function joining(on) {
+    const b = $('joinBtn'), what = meeting ? 'meeting' : 'class';
+    b.disabled = on; b.classList.toggle('busy', on);
+    b.textContent = on ? 'Joining ' + what + '…' : 'Join ' + what;
+  }
 
   $('joinForm').onsubmit = async e => {
     e.preventDefault();
-    $('joinError').textContent = ''; $('joinBtn').disabled = true;
+    $('joinError').textContent = ''; joining(true);
     const name = $('name').value.trim();
     role = preset || document.querySelector('[name=role]:checked').value;
     roomName = $('room').value.trim().replace(/[^\w-]/g, '-');
     localStorage.setItem('fortis-name', name);
     try {
       const identity = role + '-' + Math.random().toString(36).slice(2, 9);
+      ears ||= new (window.AudioContext || window.webkitAudioContext)();
+      ears.resume().catch(() => {});
       room = new LK.Room();
       wire();
       await room.connect('fortis-' + roomName.toLowerCase(), { identity, name });
@@ -47,7 +90,7 @@
       render();
     } catch (err) {
       $('joinError').textContent = err.message || 'Could not join.';
-      $('joinBtn').disabled = false;
+      joining(false);
     }
   };
 
@@ -57,6 +100,7 @@
     $('endAll').hidden = role !== 'tutor';
     $('screen').hidden = !navigator.mediaDevices?.getDisplayMedia;
     started = Date.now();
+    setInterval(listen, 100);
     tick = setInterval(() => {
       const s = Math.floor((Date.now() - started) / 1000);
       $('timer').textContent = [s / 3600, s / 60 % 60, s % 60].map(Math.floor).filter((v, i) => i || v).map(v => String(v).padStart(2, '0')).join(':');
@@ -119,7 +163,7 @@
       if (!t) {
         const el = document.createElement('div');
         el.className = 'tile' + (p === me ? ' me' : '');
-        el.innerHTML = '<span class="initial"></span><video autoplay playsinline muted></video><span class="label"></span><div class="host"></div>';
+        el.innerHTML = '<span class="initial"></span><video autoplay playsinline muted></video><span class="label"></span><span class="meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><div class="host"></div>';
         t = { el, v: el.querySelector('video'), a: document.createElement('audio'), vh: {}, ah: {} };
         if (role === 'tutor' && p !== me) for (const [label, type] of [['Mute', 'mute'], ['Remove', 'remove']]) {
           const b = document.createElement('button'); b.textContent = type === 'mute' ? '🔇' : '✕'; b.title = label; b.setAttribute('aria-label', label + ' ' + p.name);
@@ -135,7 +179,7 @@
       t.el.querySelector('.initial').textContent = (p.name || '?')[0].toUpperCase();
       t.el.querySelector('.label').textContent = (p.name || 'Guest') + (p === me ? ' (you)' : '') +
         (p.identity.startsWith('tutor-') ? (meeting ? ' · Host' : ' · Tutor') : '') + (mic ? '' : ' 🔇') + (hands.has(p.identity) ? ' ✋' : '');
-      t.el.classList.toggle('speaking', !!p.isSpeaking);
+      t.el.querySelector('.meter').hidden = !mic;
     }
     for (const [id, t] of tiles) if (!seen.has(id)) { setTrack(t.v, t.vh, null); setTrack(t.a, t.ah, null); t.el.remove(); tiles.delete(id); }
     renderShare();
@@ -157,6 +201,34 @@
     if (!shareVideo.parentNode) $('shareView').append(shareVideo);
     $('shareView').hidden = !track || mine;
     $('stage').classList.toggle('sharing', !!track || mine);
+  }
+
+  // ---------- microphone movement ----------
+  let ears;                       // made on the Join tap, so the browser lets it listen
+  const meters = new Map();       // identity -> {track, source, analyser}
+  const samples = new Uint8Array(512);
+  function listen() {
+    if (!room || finishing) return;
+    if (ears.state === 'suspended') ears.resume().catch(() => {});
+    for (const p of everyone()) {
+      const t = tiles.get(p.identity); if (!t) continue;
+      const track = liveTrack(p, LK.Track.Source.Microphone)?.mediaStreamTrack || null;
+      let m = meters.get(p.identity);
+      if (m && m.track !== track) { m.source.disconnect(); meters.delete(p.identity); m = null; }
+      if (!m && track) {
+        const source = ears.createMediaStreamSource(new MediaStream([track])), analyser = ears.createAnalyser();
+        analyser.fftSize = 512; source.connect(analyser);
+        meters.set(p.identity, m = { track, source, analyser });
+      }
+      let level = 0;
+      if (m) {
+        m.analyser.getByteTimeDomainData(samples);
+        level = Math.min(1, Math.sqrt(samples.reduce((a, v) => a + (v - 128) ** 2, 0) / samples.length) / 24);
+      }
+      t.el.style.setProperty('--lvl', level.toFixed(2));
+      t.el.classList.toggle('speaking', level > 0.12);
+      if (p === room.localParticipant) $('mic').style.setProperty('--lvl', level.toFixed(2));
+    }
   }
 
   // ---------- recording (tutor's device only) ----------
@@ -194,6 +266,7 @@
       clearInterval(upTimer);
       if (Up) upTimer = setInterval(() => Up.push(id, false).then(() => { if (Up.problem()) banner('Recording is not uploading: ' + Up.problem() + '. It is being kept on this device.'); }), 30000);
       showRec(true); send({ t: 'rec', on: true });
+      if (Up && !(await Up.signedIn())) banner('Sign in on the Deo Fortis site on this device, or the recording cannot upload.');
     } catch (err) {
       console.error(err); banner('Recording failed to start: ' + err.message, true);
       // A class has no record button, so try again by itself.
@@ -206,13 +279,12 @@
     if (!recorder?.active) return;
     clearInterval(upTimer);
     await recorder.stop(); showRec(false); send({ t: 'rec', on: false })?.catch?.(() => {});
-    // Classes go to the site. Team meetings, or a failed upload, are saved to this device instead.
-    const uploaded = Up ? await Up.push(recorder.id, true) : false;
-    if (!uploaded) await Rec.saveAll(recorder.id);
-    return uploaded;
+    // Every class and meeting goes to the site. If that fails it stays in this browser and is tried again.
+    if (!(await Rec.pieces(recorder.id)).length) return true;   // nothing left to send
+    return Up ? Up.push(recorder.id, true) : false;
   }
   $('recBtn').onclick = async () => {
-    if (recorder?.active) { stoppedByHand = true; banner('Saving recording…', true); banner(await stopRecording() ? 'Recording uploaded' : 'Recording saved to this device'); }
+    if (recorder?.active) { stoppedByHand = true; banner('Saving recording…', true); const ok = await stopRecording(); banner(ok ? 'Recording uploaded' : 'Not uploaded yet. It is kept in this browser and will be tried again.', !ok); }
     else { stoppedByHand = false; await startRecording(); }
     autoRecord();
   };
@@ -335,20 +407,43 @@
   $('endAll').onclick = async () => { if (!confirm('End the class for everyone?')) return; await send({ t: 'end' }); finish('Class ended.'); };
 
   let bannerTimer;
+  $('banner').onclick = () => { $('banner').hidden = true; };   // tap a notice to clear it
   function banner(text, stay) { if (finishing) return; clearTimeout(bannerTimer); $('banner').textContent = text; $('banner').hidden = false; if (!stay) bannerTimer = setTimeout(() => { if ($('banner')) $('banner').hidden = true; }, 3500); }
   function float(e) { const s = document.createElement('span'); s.textContent = e; $('floats').append(s); setTimeout(() => s.remove(), 2500); }
 
   async function finish(message) {
     if (finishing) return; finishing = true;
     clearInterval(tick); clearInterval(repaint);
-    if (recorder?.active) { $('banner').textContent = 'Saving the recording. Keep this page open…'; $('banner').hidden = false; }
-    try { await stopRecording(); } catch (err) { console.error(err); }
+    const wasRecording = !!recorder?.active, id = recorder?.id;
+    let uploaded = true;
+    if (wasRecording) { $('banner').textContent = 'Uploading the recording. Keep this page open…'; $('banner').hidden = false; }
+    uploading = wasRecording;
+    try { if (wasRecording) uploaded = await stopRecording(); } catch (err) { console.error(err); uploaded = false; }
+    uploading = false;
     try { await room.disconnect(); } catch {}
     document.body.innerHTML = '';
     const main = document.createElement('main'); main.id = 'join';
     const box = document.createElement('div'), p = document.createElement('p'), b = document.createElement('button');
     p.textContent = message; b.textContent = 'Back to start'; b.onclick = () => location.reload();
-    box.append(p, b); main.append(box); document.body.append(main);
+    box.append(p);
+    if (wasRecording) {
+      const note = document.createElement('p');
+      const good = 'The recording is uploaded.';
+      note.textContent = uploaded ? good : 'The recording is NOT uploaded yet' + (Up?.problem() ? ': ' + Up.problem() : '') + '.';
+      box.append(note);
+      if (!uploaded) {
+        const again = document.createElement('button'), copy = document.createElement('button');
+        again.textContent = 'Try again'; copy.textContent = 'Save a copy';
+        again.onclick = async () => {
+          again.disabled = true; uploading = true;
+          if (Up && await Up.push(id, true)) { note.textContent = good; again.remove(); copy.remove(); } else again.disabled = false;
+          uploading = false;
+        };
+        copy.onclick = () => Rec.saveAll(id);
+        box.append(again, ' ', copy, ' ');
+      }
+    }
+    box.append(b); main.append(box); document.body.append(main);
   }
-  addEventListener('beforeunload', e => { if (recorder?.active) { e.preventDefault(); e.returnValue = ''; } });
+  addEventListener('beforeunload', e => { if (recorder?.active || uploading) { e.preventDefault(); e.returnValue = ''; } });
 })();

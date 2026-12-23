@@ -53,3 +53,14 @@ button.off{background:#5a201e;border-color:var(--red)}button.off .slash{display:
 button.on{border-color:var(--gold);color:var(--gold)}
 #recBtn svg{fill:var(--red);stroke:none}#recBtn.recording{border-color:var(--red)}#recBtn.recording .stop{display:inline}
 #chatBtn{position:relative}#chatBtn.unread::after{content:"";position:absolute;top:7px;right:7px;width:9px;height:9px;border-radius:50%;background:var(--gold)}
+/* microphone movement */
+.tile .meter{position:absolute;right:8px;bottom:8px;display:flex;align-items:center;gap:3px;height:24px;padding:0 6px;background:#000a;border-radius:6px}
+.meter i{width:4px;border-radius:2px;background:var(--teal);height:calc(4px + var(--lvl,0)*16px);transition:height .1s}
+.meter i:nth-child(odd){height:calc(4px + var(--lvl,0)*9px)}
+#mic:not(.off){box-shadow:0 0 0 calc(var(--lvl,0)*5px) #7fae9b99;transition:box-shadow .1s}
+/* button names */
+#tip{position:fixed;z-index:20;background:var(--text);color:#17130a;font-size:.85rem;font-weight:600;padding:5px 10px;border-radius:7px;white-space:nowrap;pointer-events:none}
+/* joining */
+#joinBtn.busy{opacity:1;cursor:progress;display:flex;align-items:center;justify-content:center;gap:10px}
+#joinBtn.busy::before{content:"";width:18px;height:18px;border-radius:50%;border:3px solid #17130a44;border-top-color:#17130a;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}

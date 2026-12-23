@@ -18067,12 +18067,36 @@ async function dfRenderRecordings(box){
         });})
       ]),msg,player
     ]);
-    return {el:card,key:(what+' '+r.tutor_name+' '+started).toLowerCase()};
+    return {el:card,key:(what+' '+r.tutor_name+' '+started).toLowerCase(),when:when};
   });
+  // One collapsible section per day, newest first. Today starts open.
+  var opened={};
+  opened[dfYmd(new Date())]=true;
+  function dayTitle(d){
+    var y=new Date();y.setDate(y.getDate()-1);
+    if(dfYmd(d)===dfYmd(new Date()))return 'Today\u2019s recordings';
+    if(dfYmd(d)===dfYmd(y))return 'Yesterday\u2019s recordings';
+    return d.toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long'})+' recordings';
+  }
+  function byDay(hits,searching){
+    var days=[],found={};
+    hits.forEach(function(c){
+      var k=dfYmd(c.when);
+      if(!found[k]){found[k]={key:k,when:c.when,cards:[]};days.push(found[k]);}
+      found[k].cards.push(c.el);
+    });
+    return days.map(function(day){
+      var head=h('summary',{style:{cursor:'pointer',fontWeight:'700',fontSize:'14px',padding:'12px 14px'}},[dayTitle(day.when)+' ('+day.cards.length+')']);
+      var box=h('details',{style:{border:'1px solid var(--border)',borderRadius:'8px',marginBottom:'10px'}},[head,div({style:{padding:'0 12px'}},day.cards)]);
+      box.open=searching||!!opened[day.key];
+      head.addEventListener('click',function(){if(!searching)opened[day.key]=!box.open;});
+      return box;
+    });
+  }
   function filter(){
     var q=search.value.trim().toLowerCase();
     var hits=cards.filter(function(c){return c.key.indexOf(q)>-1;});
-    list.replaceChildren.apply(list,hits.length?hits.map(function(c){return c.el;}):[dfSupNote(rows.length?'No recording matches that search.':'No recordings yet.')]);
+    list.replaceChildren.apply(list,hits.length?byDay(hits,!!q):[dfSupNote(rows.length?'No recording matches that search.':'No recordings yet.')]);
   }
   search.addEventListener('input',filter);
   filter();

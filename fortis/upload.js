@@ -1,12 +1,12 @@
-// Sends class recordings to the Deo Fortis site so supervisors can find them.
+// Sends class and meeting recordings to the Deo Fortis site so supervisors can find them.
 // Pieces go up every few minutes during the class. Anything not sent stays on this device.
 (() => {
   const CFG = window.FORTIS_CONFIG, BUCKET = 'class-recordings';
-  const PER_PART = 18, MAX_PART = 60;              // 10-second pieces per uploaded part
+  const PER_PART = 6,  MAX_PART = 60;              // 10-second pieces per uploaded part
   const sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey,
     { auth: { storageKey: 'df-auth', persistSession: true, autoRefreshToken: true, detectSessionInUrl: false } });
 
-  const isClass = title => /^Room S-[0-9A-F]{10}$/i.test(title || '');
+  const isRoom = title => /^Room [\w-]{1,40}$/.test(title || '');   // classes and meetings
   const readState = id => { try { return JSON.parse(localStorage.getItem('fortis-up-' + id)) || null; } catch { return null; } };
   const writeState = (id, s) => { try { localStorage.setItem('fortis-up-' + id, JSON.stringify(s)); } catch {} };
 
@@ -19,8 +19,9 @@
   }
 
   async function send(id, final) {
+    warned = false;
     const rows = await window.FortisRecorder.pieces(id);
-    if (!rows.length || !isClass(rows[0].title)) return false;
+    if (!rows.length || !isRoom(rows[0].title)) return false;
     const { data } = await sb.auth.getSession();
     const user = data?.session?.user;
     if (!user) throw new Error('Sign in on the Deo Fortis site first');
@@ -53,14 +54,15 @@
   }
 
   // Finishes uploads that were cut off (closed tab, lost internet). Skips anything still being recorded.
-  async function resume() {
+  async function resume(minAge = 120000) {
     const rows = await window.FortisRecorder.pieces();
     const newest = new Map();
-    for (const r of rows) if (isClass(r.title)) newest.set(r.id, Math.max(newest.get(r.id) || 0, r.at || 0));
+    for (const r of rows) if (isRoom(r.title)) newest.set(r.id, Math.max(newest.get(r.id) || 0, r.at || 0));
     let sent = 0;
-    for (const [id, at] of newest) if (Date.now() - at > 120000 && await push(id, true)) sent++;
+    for (const [id, at] of newest) if (Date.now() - at > minAge && await push(id, true)) sent++;
     return sent;
   }
 
-  window.FortisUpload = { push, resume, isClass, problem: () => warned };
+  const signedIn = async () => !!(await sb.auth.getSession()).data?.session;
+  window.FortisUpload = { push, resume, signedIn, problem: () => warned };
 })();
