@@ -25,6 +25,22 @@
     return { send: payload => channel.send({ type: 'broadcast', event: 's', payload }), close: () => client.removeChannel(channel) };
   }
 
+  // Short-lived access to a relay, for networks that block direct calls. Without it the
+  // call still tries to connect directly, exactly as before.
+  async function relayServers() {
+    try {
+      const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 4000);
+      const r = await fetch(CFG.supabaseUrl + '/functions/v1/turn-credentials',
+        { method: 'POST', headers: { apikey: CFG.supabaseKey }, signal: stop.signal });
+      clearTimeout(timer);
+      if (!r.ok) return null;
+      const list = [].concat((await r.json()).iceServers || []);
+      // Browsers refuse port 53, and waiting on it only slows the connection down.
+      const servers = list.map(s => ({ ...s, urls: [].concat(s.urls).filter(u => !/:53(\?|$)/.test(u)) })).filter(s => s.urls.length);
+      return servers.length ? servers : null;
+    } catch { return null; }
+  }
+
   class Room {
     constructor() {
       this.handlers = {}; this.peers = new Map(); this.remoteParticipants = new Map();
@@ -49,6 +65,7 @@
 
     async connect(roomName, me) {
       this.localParticipant = this.makeLocal(me);
+      this.ice = await relayServers();
       const signal = window.FortisSignal || supabaseSignal;
       this.signal = await signal(roomName, m => this.receive(m).catch(err => console.error('call', err)));
       this.say({ type: 'hello' });
@@ -91,7 +108,7 @@
     }
 
     addPeer(id, name) {
-      const pc = new RTCPeerConnection({ iceServers: CFG.iceServers });
+      const pc = new RTCPeerConnection({ iceServers: this.ice || CFG.iceServers });
       const peer = { id, pc, seen: Date.now(), waiting: [], on: {}, tracks: {}, failures: 0,
         offerer: this.localParticipant.identity > id, channel: pc.createDataChannel('fortis', { negotiated: true, id: 0 }) };
       peer.person = {
@@ -146,7 +163,9 @@
         if (media && media.kind === 'video') {
           const p = sender.getParameters();
           if (p.encodings?.length) {   // keep upload small so several people fit
-            p.encodings[0].maxBitrate = source === 'camera' ? (this.peers.size > 2 ? 150000 : 350000) : 800000;
+            const camera = source === 'camera', crowd = this.peers.size > 1;
+            p.encodings[0].maxBitrate = camera ? (crowd ? 90000 : 180000) : 450000;
+            p.encodings[0].maxFramerate = camera ? 15 : 8;
             await sender.setParameters(p).catch(() => {});
           }
         }

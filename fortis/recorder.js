@@ -43,7 +43,7 @@
         ...this.canvas.captureStream(FPS).getVideoTracks(), ...this.out.stream.getAudioTracks()]);
       const type = ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4']
         .find(t => MediaRecorder.isTypeSupported(t));
-      this.media = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 250000, audioBitsPerSecond: 48000 });
+      this.media = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 150000, audioBitsPerSecond: 32000 });
       this.title = title; this.type = type; this.writes = Promise.resolve();
       const id = this.id = Date.now();
       this.media.ondataavailable = e => {
