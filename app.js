@@ -3130,6 +3130,7 @@ function buildReviewQuestionCards(qs,ans,opts){
       row.append(h('strong',{style:{color:color,flexShrink:'0'},html:opt.toUpperCase()+'.'}),div({style:{fontSize:'13px',color:color,lineHeight:'1.6'},html:val}));
       if(isCorr)row.append(h('span',{style:{marginLeft:'auto',color:'var(--teal)',fontSize:'11px'},html:'\u2713 Correct'}));
       if(isUser&&!isCorr)row.append(h('span',{style:{marginLeft:'auto',color:'#ff8888',fontSize:'11px'},html:'Your answer'}));
+      if(opts.onOption)opts.onOption(q,opt.toUpperCase(),row);
       qCard.append(row);
     });
     if(opts.aiExplain&&!opts.previewMode)qCard.append(dfAiExplanation(q,correct,{assessment:!!opts.assessment}));
@@ -13724,6 +13725,170 @@ async function openAdminScoreReport(result,kind,studentName){
 }
 
 /* ===================== ADMIN RESULT REVIEW MODAL ===================== */
+/* ===================== JOINT REVIEW (two linked students) ===================== */
+// The superadmin links two students. Staff can then compare what each one chose, question by question.
+// Read fresh every time so a new link or unlink shows at once.
+async function dfLinkedPartner(studentId){
+  var r=await sb.from('student_links').select('partner_id').eq('student_id',studentId).maybeSingle();
+  if(!r||r.error||!r.data)return null;
+  var p=await sb.from('profiles').select('full_name').eq('id',r.data.partner_id).maybeSingle();
+  return{id:r.data.partner_id,name:(p&&p.data&&p.data.full_name)||'linked student'};
+}
+
+// Puts a "Joint Review" button into wrap if this result's student is linked to another.
+function dfJointButton(wrap,result,kind,studentName,style){
+  var slot=h('span',{},[]);wrap.append(slot);
+  if(!result||!result.student_id)return;
+  (async function(){
+    var partner=await dfLinkedPartner(result.student_id);
+    if(!partner)return;
+    var table=kind==='assessment'?'tutoring_assessment_results':'tutoring_results';
+    var key=kind==='assessment'?'assessment_id':'test_id';
+    var other=null;
+    if(result[key]){
+      var r=await sb.from(table).select('*').eq('student_id',partner.id).eq(key,result[key]).order('taken_at',{ascending:false}).limit(1);
+      other=r&&r.data&&r.data[0];
+    }
+    var b=btn(other?'Joint Review':'Joint Review \u00b7 waiting for '+partner.name,'btn-outline',function(){
+      openJointReview(result,other,studentName||'Student',partner.name);
+    },{style:style||{fontSize:'10px',padding:'5px 12px'}});
+    if(!other){b.disabled=true;b.style.opacity='0.55';b.style.cursor='default';b.title=partner.name+' has not submitted this yet';}
+    else{b.style.borderColor='var(--gold)';b.style.color='var(--gold)';}
+    slot.append(b);
+  })();
+}
+
+function openJointReview(a,b,nameA,nameB){
+  var title=a.test_title||a.assessment_title||'Test';
+  var overlay=div({style:{position:'fixed',top:'0',left:'0',width:'100%',height:'100%',background:'rgba(0,0,0,0.72)',zIndex:'1000',display:'flex',alignItems:'flex-start',justifyContent:'center',overflowY:'auto',padding:'20px',boxSizing:'border-box'}},[]);
+  var modal=div({style:{background:'var(--bg,#14100a)',border:'1px solid var(--border)',borderRadius:'6px',padding:'28px 20px',width:'100%',maxWidth:'740px',position:'relative',boxSizing:'border-box'}},[]);
+  modal.append(btn('\u2715 Close','btn-outline',function(){overlay.remove();},{style:{position:'absolute',top:'16px',right:'16px',fontSize:'11px',padding:'5px 12px'}}));
+  modal.append(h('span',{cls:'chapter',html:'Joint Review'},[]));
+  modal.append(h('h2',{style:{fontFamily:"'Plus Jakarta Sans',sans-serif",fontSize:'20px',marginBottom:'6px',paddingRight:'90px'}},[title]));
+  function line(r,n){return n+': '+r.score+'/'+r.total+' ('+(r.total?Math.round(r.score/r.total*100):0)+'%) \u00b7 '+new Date(r.taken_at).toLocaleDateString();}
+  var colA='#6EA8FF',colB='#D78BFF';
+  modal.append(h('p',{style:{fontSize:'13px',color:colA,margin:'0 0 2px'}},[line(a,nameA)]));
+  modal.append(h('p',{style:{fontSize:'13px',color:colB,margin:'0 0 14px'}},[line(b,nameB)]));
+
+  var qs=a.questions||[];
+  var bQs={};(b.questions||[]).forEach(function(q){bQs[q.id]=q;});
+  var letters='abcdefghijklmnopq'.split('');
+  // The other student's choice, expressed as a letter of the question shown here.
+  function pickB(q){
+    var x=(b.answers||{})[q.id];if(!x)return null;
+    var bq=bQs[q.id];var text=bq&&bq['option_'+String(x).toLowerCase()];
+    if(text&&q['option_'+String(x).toLowerCase()]!==text){
+      var m=letters.filter(function(l){return q['option_'+l]===text;})[0];
+      if(m)return m.toUpperCase();
+    }
+    return x;
+  }
+  var rows=qs.map(function(q){
+    var correct=String(q.correct_answer||'').toUpperCase();
+    var pa=(a.answers||{})[q.id]||null,pb=pickB(q);
+    return{q:q,pa:pa,pb:pb,inB:!!bQs[q.id],okA:pa===correct,okB:pb===correct,correct:correct};
+  });
+  var filters=[
+    ['all','All',function(){return true;}],
+    ['differ','Chose differently',function(r){return r.pa!==r.pb;}],
+    ['wrong','Both wrong',function(r){return r.inB&&!r.okA&&!r.okB;}],
+    ['right','Both right',function(r){return r.okA&&r.okB;}]
+  ];
+  var bar=div({style:{display:'flex',gap:'6px',flexWrap:'wrap',marginBottom:'14px'}},[]);
+  var list=div({},[]);
+  modal.append(bar,list);
+  overlay.append(modal);
+  document.body.append(overlay);
+  overlay.onclick=function(e){if(e.target===overlay)overlay.remove();};
+
+  var cards=[];
+  function show(id){
+    var f=filters.filter(function(x){return x[0]===id;})[0][2];
+    var n=0;
+    cards.forEach(function(c,i){var on=f(rows[i]);c.style.display=on?'':'none';if(on)n++;});
+    empty.style.display=n?'none':'';
+    [].slice.call(bar.children).forEach(function(x){var on=x.getAttribute('data-f')===id;x.style.background=on?'var(--gold)':'';x.style.color=on?'#14100a':'';});
+  }
+  var empty=h('p',{style:{fontSize:'13px',color:'var(--dim)'}},['No questions in this group.']);
+  function chip(text,colour){return h('span',{style:{display:'inline-block',fontSize:'11px',fontWeight:'700',color:colour,border:'1px solid '+colour,borderRadius:'10px',padding:'1px 9px',whiteSpace:'nowrap'}},[text]);}
+  function summary(name,pick,ok,colour,missing){
+    var t=missing?name+': not in their attempt':!pick?name+': no answer':name+' chose '+pick+(ok?' \u2713':' \u2717');
+    return chip(t,colour);
+  }
+  (async function(){
+    var tips=await dfLoadTutorTipsForResult(a);
+    if(!qs.length){list.append(h('p',{style:{fontSize:'13px',color:'var(--dim)'}},['No question detail available for this result.']));return;}
+    cards=buildReviewQuestionCards(qs,{},{previewMode:true,tutorTips:tips,onOption:function(q,letter,row){
+      var who=[];
+      var r=rows.filter(function(x){return x.q===q;})[0];
+      if(r.pa===letter)who.push(chip(nameA,colA));
+      if(r.pb===letter)who.push(chip(nameB,colB));
+      if(who.length)row.append(h('span',{style:{marginLeft:row.lastChild&&row.lastChild.style&&row.lastChild.style.marginLeft==='auto'?'0':'auto',display:'flex',gap:'4px',flexWrap:'wrap',justifyContent:'flex-end',alignItems:'flex-start',flexShrink:'0',maxWidth:'45%'}},who));
+    }});
+    cards.forEach(function(c,i){
+      var r=rows[i];
+      c.insertBefore(div({style:{display:'flex',gap:'6px',flexWrap:'wrap',marginBottom:'10px'}},[summary(nameA,r.pa,r.okA,colA,false),summary(nameB,r.pb,r.okB,colB,!r.inB)]),c.children[1]||null);
+      list.append(c);
+    });
+    list.append(empty);
+    filters.forEach(function(f){
+      var x=btn(f[1]+' ('+rows.filter(f[2]).length+')','btn-outline',function(){show(f[0]);},{style:{fontSize:'11px',padding:'6px 12px'}});
+      x.setAttribute('data-f',f[0]);bar.append(x);
+    });
+    show('all');
+  })();
+}
+
+// Student page header: the superadmin links or unlinks; other staff just see who is linked.
+function dfLinkControl(wrap,s){
+  var slot=h('span',{style:{display:'inline-flex',gap:'6px',alignItems:'center',flexWrap:'wrap'}},[]);wrap.append(slot);
+  var small={fontSize:'10px',padding:'6px 12px'};
+  async function paint(){
+    var partner=await dfLinkedPartner(s.user_id);
+    slot.innerHTML='';
+    if(partner){
+      slot.append(h('span',{cls:'mono',style:{fontSize:'11px',color:'var(--gold)'}},['\ud83d\udd17 Linked with '+partner.name]));
+      if(panelIsSuperAdmin)slot.append(btn('Unlink','btn-outline',async function(){
+        if(!confirm('Unlink '+s.full_name+' and '+partner.name+'? Joint Review will no longer be available for them.'))return;
+        var r=await sb.rpc('df_unlink_students',{p_student:s.user_id});
+        if(r.error){alert('Failed: '+r.error.message);return;}
+        paint();
+      },{style:small}));
+    }else if(panelIsSuperAdmin){
+      slot.append(btn('\ud83d\udd17 Link with a student','btn-outline',pick,{style:small}));
+    }
+  }
+  async function pick(){
+    var overlay=div({style:{position:'fixed',top:'0',left:'0',width:'100%',height:'100%',background:'rgba(0,0,0,0.72)',zIndex:'1000',display:'flex',alignItems:'center',justifyContent:'center',padding:'20px',boxSizing:'border-box'}},[]);
+    var modal=div({style:{background:'var(--surface)',border:'1px solid var(--border)',borderRadius:'6px',padding:'22px',width:'100%',maxWidth:'440px',maxHeight:'80vh',display:'flex',flexDirection:'column',boxSizing:'border-box'}},[]);
+    modal.append(h('h3',{style:{fontSize:'16px',margin:'0 0 12px'}},['Link '+s.full_name+' with\u2026']));
+    var search=h('input',{cls:'input',placeholder:'Search by name or email'});
+    var list=div({style:{overflowY:'auto',margin:'10px 0',minHeight:'80px'}},[h('p',{style:{fontSize:'12px',color:'var(--dim)'}},['Loading\u2026'])]);
+    modal.append(search,list,btn('Cancel','btn-outline',function(){overlay.remove();},{style:small}));
+    overlay.append(modal);document.body.append(overlay);
+    overlay.onclick=function(e){if(e.target===overlay)overlay.remove();};
+    var all=await fetchEnrolled();
+    var lr=await sb.from('student_links').select('student_id');
+    var taken={};((lr&&lr.data)||[]).forEach(function(x){taken[x.student_id]=true;});
+    var free=all.filter(function(o){return o.user_id!==s.user_id&&!taken[o.user_id];});
+    function render(){
+      var v=search.value.trim().toLowerCase();list.innerHTML='';
+      var hits=free.filter(function(o){return((o.full_name||'')+' '+(o.email||'')).toLowerCase().indexOf(v)!==-1;});
+      if(!hits.length){list.append(h('p',{style:{fontSize:'12px',color:'var(--dim)'}},['No unlinked student matches.']));return;}
+      hits.forEach(function(o){
+        list.append(btn(o.full_name,'btn-outline',async function(){
+          if(!confirm('Link '+s.full_name+' and '+o.full_name+'? Their tutors will be able to compare their answers in Joint Review.'))return;
+          var r=await sb.rpc('df_link_students',{p_a:s.user_id,p_b:o.user_id});
+          if(r.error){alert('Failed: '+r.error.message);return;}
+          overlay.remove();paint();
+        },{style:{display:'block',width:'100%',textAlign:'left',marginBottom:'6px',fontSize:'12px'}}));
+      });
+    }
+    search.oninput=render;render();
+  }
+  paint();
+}
+
 function openAdminResultReview(result,opts){
   opts=opts||{};
   var title=result.test_title||result.assessment_title||'Assessment';
@@ -13834,6 +13999,7 @@ function renderResults(){
       rightSide.append(h('div',{style:{fontFamily:'Georgia,serif',fontSize:'18px',color:'var(--teal)'}},[pct+'% ('+r.score+'/'+r.total+')']));
       rightSide.append(btn('Score Report','btn-outline',function(){openAdminScoreReport(r,'assessment',name);},{style:{fontSize:'10px',padding:'5px 12px'}}));
       rightSide.append(btn('Review','btn-outline',function(){openAdminResultReview(r,{studentName:name});},{style:{fontSize:'10px',padding:'5px 12px'}}));
+      dfJointButton(rightSide,r,'assessment',name);
       card.append(rightSide);
       listWrap.append(card);
     });
@@ -14193,6 +14359,7 @@ function openStudent(s){
   head.append(div({},[h('div',{style:{fontFamily:'Georgia,serif',fontSize:'22px',color:'var(--text)'}},[s.full_name]),h('div',{cls:'mono',style:{fontSize:'11px',color:'var(--muted)',marginTop:'4px'}},[s.email+' \u00b7 enrolled '+new Date(s.enrolled_at).toLocaleDateString()])]));
   var headBtns=div({style:{display:'flex',gap:'6px',flexWrap:'wrap'}},[]);
   headBtns.append(btn('Assign test','btn-gold',function(){openAssign({studentId:s.user_id,studentName:s.full_name});},{style:{fontSize:'10px',padding:'6px 12px'}}));
+  dfLinkControl(headBtns,s);
   if(panelIsSuperAdmin){
     headBtns.append(btn('\u2709 Email student','btn-outline',function(){dfEmailModal({title:'Email '+s.full_name,recipients:[{id:s.user_id,name:s.full_name}]});},{style:{fontSize:'10px',padding:'6px 12px'}}));
     var evOn=false;
@@ -14468,9 +14635,11 @@ function openStudent(s){
       if(it.kind==='Test'){
         rightAdm.append(btn('Score Report','btn-outline',function(){openAdminScoreReport(it.raw,'test',s.full_name);},{style:{fontSize:'9px',padding:'5px 10px'}}));
         rightAdm.append(btn('Review','btn-outline',function(){showAdminReview(it.raw);},{style:{fontSize:'9px',padding:'5px 10px'}}));
+        dfJointButton(rightAdm,it.raw,'test',s.full_name,{fontSize:'9px',padding:'5px 10px'});
       }else{
         rightAdm.append(btn('Score Report','btn-outline',function(){openAdminScoreReport(it.raw,'assessment',s.full_name);},{style:{fontSize:'9px',padding:'5px 10px'}}));
         rightAdm.append(btn('Review','btn-outline',function(){openAdminResultReview(it.raw,{studentName:s.full_name});},{style:{fontSize:'9px',padding:'5px 10px'}}));
+        dfJointButton(rightAdm,it.raw,'assessment',s.full_name,{fontSize:'9px',padding:'5px 10px'});
       }
       row.append(rightAdm);
       recentCardAdm.append(row);
@@ -15072,6 +15241,7 @@ function openStudent(s){
         rightSide.append(h('div',{style:{fontFamily:'Georgia,serif',fontSize:'18px',color:'var(--teal)'}},[Math.round((t.score/t.total)*100)+'% ('+t.score+'/'+t.total+')']));
         rightSide.append(btn('Score Report','btn-outline',function(){openAdminScoreReport(t,'test',s.full_name);},{style:{fontSize:'10px',padding:'5px 12px'}}));
         rightSide.append(btn('Review','btn-outline',function(){showAdminReview(t);},{style:{fontSize:'10px',padding:'5px 12px'}}));
+        dfJointButton(rightSide,t,'test',s.full_name);
         card.append(div({},[h('div',{style:{fontSize:'14px',color:'var(--text)'}},[t.test_title]),h('div',{cls:'mono',style:{fontSize:'10px',color:'var(--muted)',marginTop:'2px'}},[new Date(t.taken_at).toLocaleDateString()+' \u00b7 '+(t.mode==='timed'?'Timed':'Tutor')])]),rightSide);
         listWrap.append(card);
       });
@@ -15086,6 +15256,7 @@ function openStudent(s){
         rightSide.append(h('div',{style:{fontFamily:'Georgia,serif',fontSize:'18px',color:'var(--teal)'}},[Math.round((t.score/t.total)*100)+'% ('+t.score+'/'+t.total+')']));
         rightSide.append(btn('Score Report','btn-outline',function(){openAdminScoreReport(t,'assessment',s.full_name);},{style:{fontSize:'10px',padding:'5px 12px'}}));
         rightSide.append(btn('Review','btn-outline',function(){openAdminResultReview(t,{studentName:s.full_name});},{style:{fontSize:'10px',padding:'5px 12px'}}));
+        dfJointButton(rightSide,t,'assessment',s.full_name);
         card.append(div({},[h('div',{style:{fontSize:'14px',color:'var(--text)'}},[t.assessment_title]),h('div',{cls:'mono',style:{fontSize:'10px',color:'var(--muted)',marginTop:'2px'}},[new Date(t.taken_at).toLocaleDateString()+' \u00b7 '+(t.mode==='timed'?'Timed':'Tutor')])]),rightSide);
         listWrap.append(card);
       });
