@@ -293,18 +293,69 @@
   const board = $('board'), bg = board.getContext('2d');
   const boardMirror = document.createElement('video');
   boardMirror.muted = true; boardMirror.playsInline = true;
-  let boardTrack = null, pageImage = null, pdf = null, pageNo = 1, strokes = {}, drawing = null, penOn = true, repaint;
+  let boardTrack = null, repaint, drawing = null, tool = 'pen';
+  // The blank board and an opened file are kept side by side, each with its own ink.
+  let view = 'board', picture = null, pdf = null, pageImage = null, pageScale = null, pageNo = 1, strokes = {}, renderSeq = 0;
+  let texts = new Map(), found = [], foundAt = 0, searched = '', searchSeq = 0;
+  const ink = document.createElement('canvas'); ink.width = board.width; ink.height = board.height;
+  const ik = ink.getContext('2d');
+  const inkKey = () => view === 'board' ? 'board' : pdf ? pageNo : 'picture';
+  const setTool = t => { tool = t; $('pen').setAttribute('aria-pressed', t === 'pen'); $('eraser').setAttribute('aria-pressed', t === 'erase'); };
 
   function paint() {
     bg.fillStyle = '#fff'; bg.fillRect(0, 0, board.width, board.height);
-    if (pageImage) {
-      const s = Math.min(board.width / pageImage.width, board.height / pageImage.height);
-      bg.drawImage(pageImage, (board.width - pageImage.width * s) / 2, (board.height - pageImage.height * s) / 2, pageImage.width * s, pageImage.height * s);
+    const img = view === 'file' ? (pdf ? pageImage : picture) : null;
+    if (img) {
+      const scale = Math.min(board.width / img.width, board.height / img.height);
+      const left = (board.width - img.width * scale) / 2, top = (board.height - img.height * scale) / 2;
+      bg.drawImage(img, left, top, img.width * scale, img.height * scale);
+      if (pdf && searched) highlight(left, top, scale);
     }
-    bg.strokeStyle = '#c0392b'; bg.lineWidth = 4; bg.lineCap = 'round'; bg.lineJoin = 'round';
-    for (const line of strokes[pageNo] || []) { bg.beginPath(); line.forEach(([x, y], i) => i ? bg.lineTo(x, y) : bg.moveTo(x, y)); if (line.length === 1) bg.lineTo(line[0][0] + 1, line[0][1]); bg.stroke(); }
-    $('page').textContent = pdf ? ` ${pageNo}/${pdf.numPages} ` : '';
-    $('prev').hidden = $('next').hidden = !pdf;
+    // Ink lives on its own layer, so the eraser rubs out ink and never the page under it.
+    ik.clearRect(0, 0, ink.width, ink.height);
+    ik.lineCap = 'round'; ik.lineJoin = 'round'; ik.strokeStyle = '#c0392b';
+    for (const line of strokes[inkKey()] || []) {
+      ik.globalCompositeOperation = line.erase ? 'destination-out' : 'source-over';
+      ik.lineWidth = line.erase ? 40 : 4;
+      ik.beginPath(); line.forEach(([x, y], i) => i ? ik.lineTo(x, y) : ik.moveTo(x, y)); if (line.length === 1) ik.lineTo(line[0][0] + 1, line[0][1]); ik.stroke();
+    }
+    bg.drawImage(ink, 0, 0);
+    const reading = view === 'file' && !!pdf;
+    $('pageNav').hidden = $('findForm').hidden = !reading;
+    $('findBar').hidden = !reading || !$('findInfo').textContent;
+    $('findPrev').hidden = $('findNext').hidden = found.length < 2;
+    if (reading) { $('page').textContent = '/ ' + pdf.numPages; if (document.activeElement !== $('pageNo')) $('pageNo').value = pageNo; }
+    $('toBoard').hidden = view !== 'file';
+    $('toFile').hidden = view !== 'board' || !(pdf || picture);
+  }
+  // Yellow boxes over the words that were searched for, on the page being shown.
+  function highlight(left, top, scale) {
+    const text = texts.get(pageNo); if (!text || !pageScale) return;
+    bg.fillStyle = 'rgba(255, 214, 0, .45)';
+    for (const start of matches(text.all, searched)) {
+      const end = start + searched.length;
+      for (const p of text.parts) {
+        const a = Math.max(start, p.from), z = Math.min(end, p.from + p.str.length); if (a >= z) continue;
+        const [, , , d, x, y] = p.transform;
+        // Letters differ in width, so measure the text instead of counting characters.
+        ik.font = '20px sans-serif';
+        const along = i => p.width * ik.measureText(p.str.slice(0, i)).width / (ik.measureText(p.str).width || 1);
+        const [x1, y1] = pageScale.convertToViewportPoint(x + along(a - p.from), y - Math.abs(d) * .2);
+        const [x2, y2] = pageScale.convertToViewportPoint(x + along(z - p.from), y + Math.abs(d) * .85);
+        bg.fillRect(left + Math.min(x1, x2) * scale, top + Math.min(y1, y2) * scale, Math.abs(x2 - x1) * scale, Math.abs(y2 - y1) * scale);
+      }
+    }
+  }
+  function matches(all, word) { const out = []; for (let i = all.indexOf(word); i >= 0; i = all.indexOf(word, i + word.length)) out.push(i); return out; }
+  async function pageText(doc, n) {
+    const { items } = await (await doc.getPage(n)).getTextContent();
+    let all = ''; const parts = [];
+    for (const it of items) {
+      if (typeof it.str !== 'string') continue;
+      parts.push({ from: all.length, str: it.str, width: it.width, transform: it.transform });
+      all += it.str.toLowerCase().replace(/\s/g, ' ') + (it.hasEOL ? ' ' : '');
+    }
+    return { all, parts };
   }
   async function openBoard() {
     if (sharer && sharer !== room.localParticipant) return banner('Someone else is sharing');
@@ -328,32 +379,89 @@
   $('slides').onclick = () => boardTrack ? closeBoard() : openBoard();
   $('closeBoard').onclick = closeBoard;
   $('open').onclick = () => $('file').click();
+  function clearSearch() { searchSeq++; found = []; foundAt = 0; searched = ''; $('findInfo').textContent = ''; }
   $('file').onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
     try {
-      strokes = {}; pageNo = 1;
+      let doc = null, image = null;
       if (f.type === 'application/pdf') {
+        banner('Opening the PDF…', true);
         const lib = await import('./vendor/pdf.min.mjs');
         lib.GlobalWorkerOptions.workerSrc = './vendor/pdf.worker.min.mjs';
-        pdf = await lib.getDocument({ data: await f.arrayBuffer() }).promise;
-        await showPage();
-      } else { pdf = null; pageImage = await createImageBitmap(f); paint(); }
+        doc = await lib.getDocument({ data: await f.arrayBuffer() }).promise;
+      } else image = await createImageBitmap(f);
+      clearSearch(); $('findText').value = ''; texts = new Map();
+      pdf = doc; picture = image; pageImage = null; pageNo = 1; view = 'file';
+      strokes = { board: strokes.board || [] };   // the whiteboard is left as it was
+      $('banner').hidden = true;
+      if (pdf) await showPage(); else paint();
     } catch (err) { console.error(err); banner('Could not open that file'); }
     e.target.value = '';
   };
   async function showPage() {
-    const page = await pdf.getPage(pageNo), base = page.getViewport({ scale: 1 });
+    const doc = pdf, n = pageNo, seq = ++renderSeq;
+    pageImage = null; paint();
+    const page = await doc.getPage(n), base = page.getViewport({ scale: 1 });
     const viewport = page.getViewport({ scale: Math.min(board.width / base.width, board.height / base.height) });
     const c = Object.assign(document.createElement('canvas'), { width: viewport.width, height: viewport.height });
     await page.render({ canvasContext: c.getContext('2d'), canvas: c, viewport }).promise;
-    pageImage = c; paint();
+    if (searched && !texts.has(n)) texts.set(n, await pageText(doc, n));
+    if (seq !== renderSeq || doc !== pdf) return;   // a later page was asked for meanwhile
+    pageImage = c; pageScale = viewport; paint();
   }
-  $('prev').onclick = () => { if (pageNo > 1) { pageNo--; showPage(); } };
-  $('next').onclick = () => { if (pageNo < pdf.numPages) { pageNo++; showPage(); } };
-  $('pen').onclick = () => { penOn = !penOn; $('pen').setAttribute('aria-pressed', penOn); };
-  $('wipe').onclick = () => { strokes[pageNo] = []; paint(); };
-  const point = e => { const r = board.getBoundingClientRect(); return [(e.clientX - r.left) * board.width / r.width, (e.clientY - r.top) * board.height / r.height]; };
-  board.onpointerdown = e => { if (!penOn) return; board.setPointerCapture(e.pointerId); drawing = [point(e)]; (strokes[pageNo] ||= []).push(drawing); paint(); };
+  function goTo(n) {
+    if (!pdf) return;
+    n = Math.min(pdf.numPages, Math.max(1, n || pageNo));
+    $('pageNo').value = n;
+    if (n !== pageNo) { pageNo = n; drawing = null; showPage(); }
+  }
+  $('prev').onclick = () => goTo(pageNo - 1);
+  $('next').onclick = () => goTo(pageNo + 1);
+  $('pageNo').onfocus = () => $('pageNo').select();
+  $('pageNo').onchange = () => goTo(parseInt($('pageNo').value, 10));
+  $('pageNo').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('pageNo').blur(); } };
+
+  function showMatch(i) {
+    foundAt = (i + found.length) % found.length;
+    const hit = found[foundAt];
+    $('findInfo').textContent = `Page ${hit.page} · ${hit.count} on this page · ${foundAt + 1} of ${found.length} pages`;
+    if (pageNo === hit.page) paint(); else goTo(hit.page);
+  }
+  $('findPrev').onclick = () => showMatch(foundAt - 1);
+  $('findNext').onclick = () => showMatch(foundAt + 1);
+  $('findText').oninput = () => { if (!$('findText').value) { clearSearch(); paint(); } };
+  $('findForm').onsubmit = async e => {
+    e.preventDefault();
+    const word = $('findText').value.trim().toLowerCase().replace(/\s+/g, ' ');
+    if (!pdf || !word) return;
+    if (word === searched && found.length) return showMatch(foundAt + 1);
+    clearSearch(); searched = word; $('findText').blur();
+    const doc = pdf, seq = searchSeq, from = pageNo;
+    let anyText = false;
+    for (let n = 1; n <= doc.numPages; n++) {
+      if (!texts.has(n)) texts.set(n, await pageText(doc, n));
+      if (seq !== searchSeq || doc !== pdf) return;
+      const text = texts.get(n); if (text.all.trim()) anyText = true;
+      const count = matches(text.all, word).length;
+      if (count) found.push({ page: n, count });
+      if (n % 10 === 0) { $('findInfo').textContent = `Searching page ${n} of ${doc.numPages}…`; paint(); }
+    }
+    if (!found.length) { $('findInfo').textContent = anyText ? `“${word}” was not found` : 'This PDF is scanned pictures, so it cannot be searched'; return paint(); }
+    const next = found.findIndex(h => h.page >= from);   // start from where you are
+    showMatch(next < 0 ? 0 : next);
+  };
+
+  $('toBoard').onclick = () => { view = 'board'; drawing = null; paint(); };
+  $('toFile').onclick = () => { view = 'file'; drawing = null; paint(); };
+  $('pen').onclick = () => setTool(tool === 'pen' ? null : 'pen');
+  $('eraser').onclick = () => setTool(tool === 'erase' ? 'pen' : 'erase');
+  $('wipe').onclick = () => { if ((strokes[inkKey()] || []).length && !confirm('Clear all the ink on this page?')) return; strokes[inkKey()] = []; paint(); };
+  // The canvas is fitted inside its box, so allow for the empty margin around it.
+  const point = e => {
+    const r = board.getBoundingClientRect(), k = Math.min(r.width / board.width, r.height / board.height);
+    return [(e.clientX - r.left - (r.width - board.width * k) / 2) / k, (e.clientY - r.top - (r.height - board.height * k) / 2) / k];
+  };
+  board.onpointerdown = e => { if (!tool) return; board.setPointerCapture(e.pointerId); drawing = [point(e)]; drawing.erase = tool === 'erase'; (strokes[inkKey()] ||= []).push(drawing); paint(); };
   board.onpointermove = e => { if (drawing) { drawing.push(point(e)); paint(); } };
   board.onpointerup = board.onpointercancel = () => { drawing = null; };
 

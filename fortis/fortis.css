@@ -24,7 +24,7 @@ footer{justify-content:center;padding-bottom:max(8px,env(safe-area-inset-bottom)
 #stage{min-height:0;min-width:0;display:flex;gap:8px;padding:0 8px}
 #shareView,#boardWrap{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px}
 #shareView video{max-width:100%;max-height:100%;background:#000;border-radius:10px}
-#board{max-width:100%;max-height:calc(100% - 50px);background:#fff;border-radius:10px;touch-action:none}
+#board{flex:1;width:100%;min-height:0;object-fit:contain;touch-action:none}
 #boardTools{display:flex;gap:6px;flex-wrap:wrap;justify-content:center;align-items:center}
 #grid{flex:1;min-width:0;min-height:0;display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));grid-auto-rows:minmax(130px,1fr);overflow:auto}
 #stage.sharing #grid{flex:0 0 190px;grid-template-columns:1fr;grid-auto-rows:120px;align-content:start}
@@ -64,3 +64,11 @@ button.on{border-color:var(--gold);color:var(--gold)}
 #joinBtn.busy{opacity:1;cursor:progress;display:flex;align-items:center;justify-content:center;gap:10px}
 #joinBtn.busy::before{content:"";width:18px;height:18px;border-radius:50%;border:3px solid #17130a44;border-top-color:#17130a;animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
+
+/* board: page number, search and matches */
+#pageNav,#findForm,#findBar{display:flex;gap:6px;align-items:center;justify-content:center}
+#pageNav[hidden],#findForm[hidden],#findBar[hidden]{display:none}
+#pageNo{width:64px;height:44px;text-align:center;font:inherit;font-size:16px;border-radius:10px}
+#findText{width:170px;height:44px;padding:0 12px;font:inherit;font-size:16px;border-radius:99px}
+#findBar{font-size:13px}
+#findBar button{min-width:44px;height:36px;border-radius:99px}
