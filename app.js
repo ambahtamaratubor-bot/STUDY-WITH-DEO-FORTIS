@@ -10400,16 +10400,6 @@ let deckSessionStartedAt=null;
 let dailyReviewActive=false;
 let cardShownAt=0;
 let deckSel={},deckFolderFilter='all';
-const LEITNER_INTERVALS={1:1,2:2,3:4,4:7,5:15};
-function leitnerNext(currentBox,rating){
-  var box=currentBox||1;
-  if(rating==='hard')box=1;
-  else if(rating==='easy')box=Math.min(5,box+1);
-  else if(rating==='iffy')box=box>=3?box-1:box;
-  var d=new Date();d.setDate(d.getDate()+(LEITNER_INTERVALS[box]||1));
-  var dueAt=d.toISOString().slice(0,10);
-  return{box:box,dueAt:dueAt};
-}
 function dailyTargetKey(){return'df_daily_target_'+(S.user&&S.user.id||'x');}
 const tabBar=div({style:{display:'flex',gap:'8px',padding:'0 24px',borderBottom:'1px solid var(--border)',background:'var(--nav-bg)'}});
 const allTabBtns=[];
@@ -10638,8 +10628,8 @@ function buildResumeBanner(_drs,onDiscard){
           if(!_drs.queue||!_drs.queue.length){try{localStorage.removeItem('deck_resume_'+(S.user&&S.user.id||'x'));}catch(e){}onDiscard();return;}
           selDeck={id:null,topic:'Daily Review'};
           dailyReviewActive=true;
-          cards=_drs.cards&&_drs.cards.length?_drs.cards:_drs.queue;
           queue=_drs.queue;
+          cards=(_drs.cards&&_drs.cards.length?_drs.cards:_drs.queue).map(function(c){return queue.find(function(q){return q.id===c.id;})||c;});
           curIdx=Math.max(0,Math.min(_drs.currentIndex||0,queue.length-1));
           prog=_drs.prog||{easy:0,iffy:0,hard:0};
           flipped=false;
@@ -10652,8 +10642,8 @@ function buildResumeBanner(_drs,onDiscard){
         if(rd){
           if(_drs.queue&&_drs.queue.length){
             selDeck=rd;
-            cards=_drs.cards&&_drs.cards.length?_drs.cards:_drs.queue;
             queue=_drs.queue;
+            cards=(_drs.cards&&_drs.cards.length?_drs.cards:_drs.queue).map(function(c){return queue.find(function(q){return q.id===c.id;})||c;});
             curIdx=_drs.currentIndex||0;
             prog=_drs.prog||{easy:0,iffy:0,hard:0};
             flipped=false;
@@ -10684,13 +10674,13 @@ inner.append(h('span',{cls:'chapter',html:'Daily Review'}),h('h1',{style:{fontFa
 // Daily Review comes only from the decks marked for it on the upload screen, the same for everyone.
 const{data:reviewDecks,error:reviewErr}=await sb.from('flashcard_decks').select('id').eq('daily_review',true);
 const deckIds=(reviewDecks||[]).map(function(d){return d.id;});
-let poolCards=[],progMap={},boxMap2={},loadFailed=!!reviewErr;
+let poolCards=[],progMap={},loadFailed=!!reviewErr;
 if(deckIds.length){
   const allC=await dfFetchAll(function(){return sb.from('flashcards').select('*').in('deck_id',deckIds);});
   const progressRes=await dfFetchAll(function(){return sb.from('flashcard_progress').select('*').eq('user_id',S.user.id);});
   loadFailed=!!(allC.error||progressRes.error);
   poolCards=allC.data||[];
-  (progressRes.data||[]).forEach(function(p){progMap[p.flashcard_id]=p;boxMap2[p.flashcard_id]=p.box;});
+  (progressRes.data||[]).forEach(function(p){progMap[p.flashcard_id]=p;});
 }
 if(loadFailed||!poolCards.length){
   skel.remove();
@@ -10701,12 +10691,9 @@ skel.remove();
 var _dailyResume=dfSavedResume(true);
 if(_dailyResume)inner.append(buildResumeBanner(_dailyResume,function(){showDailyReview();}));
 const today=new Date().toISOString().slice(0,10);
-function shuffle2(arr){for(let i=arr.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[arr[i],arr[j]]=[arr[j],arr[i]];}return arr;}
-// Randomize due cards across decks instead of draining them in due_at order (which made
-// review feel like one deck at a time before moving to the next).
-const dueCards=shuffle2(poolCards.filter(function(c){var p=progMap[c.id];return p&&p.due_at&&p.due_at<=today;}));
+const dueCards=poolCards.filter(function(c){var p=progMap[c.id];return p&&p.due_at&&p.due_at<=today;});
 const newCards=poolCards.filter(function(c){return!progMap[c.id];});
-const availablePool=[...dueCards,...shuffle2(newCards)];
+const availablePool=[...dueCards,...newCards];
 const card=div({cls:'card',style:{textAlign:'center'}});
 const goalSet=Number.isInteger(S.profile&&S.profile.daily_review_goal)&&S.profile.daily_review_goal>0;
 var tooFastNote=false;
@@ -10757,11 +10744,10 @@ if(lockInfo){
   if(_needed>0){
     var _redo=poolCards.filter(function(c){return _redoSet[c.id];});
     _redo.forEach(function(c){c._redo=true;});
+    // Cards already counted today but still Iffy or Hard come back too; they are extra to the number needed.
+    var _unfinished=poolCards.filter(function(c){var p=progMap[c.id];return _doneSet[c.id]&&p&&p.learning;});
     var _rest=poolCards.filter(function(c){return!_doneSet[c.id]&&!_redoSet[c.id];});
-    var _rDue=shuffle2(_rest.filter(function(c){var p=progMap[c.id];return p&&p.due_at&&p.due_at<=today;}));
-    var _rNew=shuffle2(_rest.filter(function(c){return!progMap[c.id];}));
-    var _rOther=_rest.filter(function(c){var p=progMap[c.id];return p&&!(p.due_at&&p.due_at<=today);}).sort(function(a,b){return String(progMap[a.id].due_at||'').localeCompare(String(progMap[b.id].due_at||''));});
-    sessionCards=_redo.concat(_rDue,_rNew,_rOther).slice(0,_needed);
+    sessionCards=_redo.concat(_unfinished,dfPickCards(_rest,progMap,today,Math.max(0,_needed-_redo.length),true));
     lockedSession=sessionCards.length>0;
   }
 }
@@ -10778,8 +10764,8 @@ const target=lockedSession?sessionCards.length:Math.min(ownGoal,availablePool.le
 card.append(h('div',{style:{fontFamily:"'Plus Jakarta Sans',sans-serif",fontSize:'40px',color:'var(--gold)',margin:'12px 0'},html:String(target)}));
 card.append(h('p',{cls:'muted',style:{fontSize:'12px',marginBottom:'20px'},html:lockedSession?'cards to finish today\u2019s requirement':'cards in today\u2019s session \u00b7 your daily goal is '+ownGoal}));
 const startBtn=btn('Start Daily Review \u2192','btn-gold',function(){
-  const selected=lockedSession?sessionCards:availablePool.slice(0,target);
-  selected.forEach(function(c){c._box=boxMap2[c.id]||1;});
+  const selected=lockedSession?sessionCards:dfPickCards(poolCards,progMap,today,target,false);
+  selected.forEach(function(c){c._srs=progMap[c.id]||null;});
   cards=selected;
   queue=[...cards];
   curIdx=0;flipped=false;prog={easy:0,iffy:0,hard:0};
@@ -10823,11 +10809,11 @@ try{
   deckOffline=true;
 }
 if(!allCards||!allCards.length){alert(deckOffline?'This deck isn\'t saved for offline use yet — connect once to cache it.':'No cards in this deck yet.');return;}
-var progressMap={},boxMap={};
+var progressMap={},srsMap={};
 try{
   if(navigator.onLine){
     const{data:progressData}=await dfFetchAll(function(){return sb.from('flashcard_progress').select('*').eq('user_id',S.user.id);});
-    (progressData||[]).forEach(p=>{progressMap[p.flashcard_id]=p.difficulty;boxMap[p.flashcard_id]=p.box;});
+    (progressData||[]).forEach(p=>{progressMap[p.flashcard_id]=p.difficulty;srsMap[p.flashcard_id]=p;});
   }
 }catch(e){}
 const hardCount=allCards.filter(c=>progressMap[c.id]==='Hard').length;
@@ -10849,7 +10835,7 @@ if(hardCount||iffy2Count||unseenCount){
   if(hardCount)srsRow.append(h('span',{style:{fontFamily:"Inter,sans-serif",fontSize:'11px',color:'#ff8888'}},['✗ '+hardCount+' hard']));
   if(iffy2Count)srsRow.append(h('span',{style:{fontFamily:"Inter,sans-serif",fontSize:'11px',color:'var(--gold)'}},['~ '+iffy2Count+' iffy']));
   if(unseenCount)srsRow.append(h('span',{style:{fontFamily:"Inter,sans-serif",fontSize:'11px',color:'var(--dim)'}},['○ '+unseenCount+' new']));
-  srsRow.append(h('span',{style:{fontFamily:"Inter,sans-serif",fontSize:'10px',color:'var(--dim)',marginLeft:'auto'}},['Hard & Iffy cards load first']));
+  srsRow.append(h('span',{style:{fontFamily:"Inter,sans-serif",fontSize:'10px',color:'var(--dim)',marginLeft:'auto'}},['Unfinished & due cards load first']));
   card.append(srsRow);
 }
 card.append(h('label',{cls:'label',html:'How many cards do you want to study?'}));
@@ -10873,13 +10859,8 @@ function updateButtons(){
 }
 updateButtons();
 const startBtn=btn('Start Session →','btn-gold',()=>{
-  const hardCards=shuffle(allCards.filter(c=>progressMap[c.id]==='Hard'));
-  const iffyCards=shuffle(allCards.filter(c=>progressMap[c.id]==='Iffy'));
-  const unseenCards=shuffle(allCards.filter(c=>!progressMap[c.id]));
-  const easyCards=shuffle(allCards.filter(c=>progressMap[c.id]==='Easy'));
-  const ordered=[...hardCards,...iffyCards,...unseenCards,...easyCards];
-  cards=ordered.slice(0,selectedCount);
-  cards.forEach(c=>{c._box=boxMap[c.id]||1;});
+  cards=dfPickCards(allCards,srsMap,new Date().toISOString().slice(0,10),selectedCount,true);
+  cards.forEach(c=>{c._srs=srsMap[c.id]||null;c._state='none';c._first=null;c._seen=0;});
   queue=[...cards];
   curIdx=0;
   flipped=false;
@@ -10932,71 +10913,39 @@ function markCard(d){
 const cur=queue[curIdx];
 if(selDeck&&cardShownAt){window._dfLastLog=dfFlashLogReview(cur.id,(Date.now()-cardShownAt)/1000);} // every deck counts toward the daily flashcard goal, not just Daily Review
 const prev=cur._state||'none';
-let nq=[...queue];
-// Increment seen counter
 cur._seen=(cur._seen||0)+1;
-if(prev==='none'){
-  cur._state=d;
-  prog[d]++;
-  if(d==='easy'){nq.splice(curIdx,1);}
-  else if(d==='iffy'){nq.splice(curIdx,1);nq.push(cur);}
-  else{nq.splice(curIdx,1);nq.splice(Math.min(curIdx+2,nq.length),0,cur);}
-  (async()=>{
-    if(cur._redo)return;
-    var lb=leitnerNext(cur._box,d);
-    var payload={user_id:S.user.id,flashcard_id:cur.id,difficulty:d.charAt(0).toUpperCase()+d.slice(1),box:lb.box,due_at:lb.dueAt,updated_at:new Date().toISOString()};
+if(!cur._first)cur._first=d;
+if(prev!=='none')prog[prev]=Math.max(0,prog[prev]-1);
+prog[d]++;cur._state=d;
+dfSaveRating(cur,d);
+// Easy leaves the session. Hard returns after 3 cards, Iffy after 8, for as long as it takes.
+const nq=queue.slice();
+nq.splice(curIdx,1);
+if(d!=='easy')nq.splice(Math.min(curIdx+(d==='hard'?3:8),nq.length),0,cur);
+queue=nq;curIdx=Math.min(curIdx,Math.max(0,queue.length-1));flipped=false;
+if(!queue.length){
+  // the score reflects how each card was rated the first time, not the Easy it ended on
+  prog={easy:0,iffy:0,hard:0};
+  cards.forEach(c=>{if(c._first)prog[c._first]++;});
+  showDone();return;
+}
+saveResumeState();
+showCard();
+}
+function dfSaveRating(cur,d){
+  var next=dfSchedule(cur._srs,d,new Date().toISOString().slice(0,10),!!cur._redo);
+  if(d==='easy')cur._redo=false;
+  if(!next)return;
+  cur._srs=next;
+  var payload=Object.assign({user_id:S.user.id,flashcard_id:cur.id,difficulty:d.charAt(0).toUpperCase()+d.slice(1),updated_at:new Date().toISOString()},next);
+  // saves run one after another, so a later rating can never be overwritten by an earlier one
+  window._dfSaveChain=(window._dfSaveChain||Promise.resolve()).then(async function(){
     try{
       if(!navigator.onLine)throw new Error('offline');
       const{error}=await sb.from('flashcard_progress').upsert(payload,{onConflict:'user_id,flashcard_id'});
       if(error)throw error;
     }catch(e){dfQueuePush({type:'flashcard_progress',payload:payload});}
-  })();
-} else if(prev==='hard'){
-  if(d==='hard'){nq.splice(curIdx,1);nq.splice(Math.min(curIdx+2,nq.length),0,cur);}
-  else{prog.hard=Math.max(0,prog.hard-1);prog.iffy++;cur._state='iffy';nq.splice(curIdx,1);nq.push(cur);}
-} else if(prev==='iffy'){
-  if(d==='easy'){prog.iffy=Math.max(0,prog.iffy-1);prog.easy++;cur._state='easy';nq.splice(curIdx,1);}
-  else{nq.splice(curIdx,1);nq.push(cur);}
-} else if(prev==='easy'){
-  nq.splice(curIdx,1);
-}
-// After 2 appearances card is permanently done
-if(cur._seen>=2){
-  nq=nq.filter(c=>c!==cur);
-  queue=nq;curIdx=Math.min(curIdx,queue.length-1);
-  if(!queue.length){checkForRemaining();return;}
-  flipped=false;saveResumeState();showCard();return;
-}
-if(!nq.length){checkForRemaining();return;}
-queue=nq;curIdx=Math.min(curIdx,queue.length-1);flipped=false;
-saveResumeState();
-showCard();
-}
-function checkForRemaining(){
-  const remainingCards=cards.filter(c=>c._state==='hard'||c._state==='iffy');
-  if(remainingCards.length>0){showRoundComplete(remainingCards);}
-  else{showDone();}
-}
-function showRoundComplete(remainingCards){
-  inner.innerHTML='';
-  const card=div({cls:'card',style:{textAlign:'center'}});
-  card.append(
-    h('span',{cls:'chapter',html:'Round Complete'}),
-    h('h2',{style:{fontFamily:"'Plus Jakarta Sans',sans-serif",fontSize:'28px',marginBottom:'8px'},html:selDeck?.topic||''}),
-    h('p',{cls:'muted',style:{fontSize:'14px',marginBottom:'24px'},html:'You have completed one full pass through the deck.'}),
-    div({style:{background:'var(--card2)',borderRadius:'4px',padding:'20px',marginBottom:'24px'}},[
-      h('div',{style:{fontFamily:"'Plus Jakarta Sans',sans-serif",fontSize:'18px',color:'var(--gold)',marginBottom:'8px'},html:remainingCards.length+' cards remaining'}),
-      h('div',{style:{fontFamily:"Inter,sans-serif",fontSize:'12px',color:'var(--dim)'},html:'Marked as Hard or Iffy — ready for another round.'})
-    ]),
-    div({style:{display:'grid',gap:'12px'}},[
-      btn('Repeat Hard & Iffy →','btn-gold',()=>{
-        queue=[...remainingCards];cards=[...remainingCards];
-        curIdx=0;flipped=false;prog={easy:0,iffy:0,hard:0};showCard();
-      }),
-      btn('Finish Session','btn-outline',()=>showDone())
-    ])
-  );
-  inner.append(card);
+  });
 }
 async function showDone(){
 try{localStorage.removeItem('deck_resume_'+(S.user&&S.user.id||'x'));}catch(e){}
@@ -11051,7 +11000,7 @@ const sg=div({style:{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:'12px'
 [{l:'Easy',v:prog.easy,c:'var(--teal)'},{l:'Iffy',v:prog.iffy,c:'var(--gold)'},{l:'Hard',v:prog.hard,c:'#ff8888'}].forEach(s=>{const c=div({cls:'card',style:{padding:'16px',textAlign:'center'}});c.append(div({style:{fontFamily:"'Plus Jakarta Sans',sans-serif",fontSize:'28px',color:s.c},html:String(s.v)}),div({cls:'mono',html:s.l}));sg.append(c);});
 card.append(sg);
 const bw=div({style:{display:'grid',gap:'10px'}});
-bw.append(btn('Redo All Cards','btn-gold',()=>{queue=[...cards];curIdx=0;flipped=false;prog={easy:0,iffy:0,hard:0};showCard();}),btn('Back to Decks','btn-outline',()=>showDecks()),btn('Dashboard','btn-outline',()=>go('dashboard')));
+bw.append(btn('Redo All Cards','btn-gold',()=>{cards.forEach(c=>{c._state='none';c._first=null;});queue=[...cards];curIdx=0;flipped=false;prog={easy:0,iffy:0,hard:0};showCard();}),btn('Back to Decks','btn-outline',()=>showDecks()),btn('Dashboard','btn-outline',()=>go('dashboard')));
 card.append(bw);inner.append(card);
 }
 var _openDeckId=null;try{_openDeckId=sessionStorage.getItem('df-open-deck');sessionStorage.removeItem('df-open-deck');}catch(e){}
@@ -18423,6 +18372,60 @@ function dfReportFormModal(s,existing,opts){
   modal.append(formSt,saveBtn);
   overlay.append(modal);
   document.body.appendChild(overlay);
+}
+
+/* ===================== SPACED REPETITION ===================== */
+// Iffy and Hard cards stay in the session until rated Easy. Each Easy on a due card pushes it further out;
+// cards a student struggles with get a lower "ease", so their gaps grow more slowly.
+var DF_SRS={startEase:2.5,minEase:1.3,maxEase:3.0,maxDays:180,firstEasy:4,secondMin:3,newShare:0.25};
+function dfDayPlus(day,n){var d=new Date(day+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);}
+// prev = the saved progress row (or null). Returns the new row values, or null when nothing should change.
+function dfSchedule(prev,rating,today,redo,rand){
+  var p=prev||{};
+  var ivl=p.interval_days||0,ease=Number(p.ease)||DF_SRS.startEase,lapses=p.lapses||0,learning=!!p.learning;
+  var due=p.due_at?String(p.due_at).slice(0,10):null;
+  if(rating!=='easy'){
+    // Penalise once, not on every repeat while the card is still being learned.
+    if(!learning){
+      ease=Math.max(DF_SRS.minEase,ease-(rating==='hard'?0.2:0.15));
+      if(ivl>0){ivl=Math.max(1,Math.round(ivl*(rating==='hard'?0.25:0.6)));if(rating==='hard')lapses++;}
+    }
+    learning=true;due=today;
+  }else{
+    if(redo){ivl=1;}                 // the first pass was rushed, so do not trust its Easy
+    else if(learning){ivl=Math.max(1,ivl);}
+    else if(due&&due>today){return null;}  // reviewed early: keep the schedule, so cramming cannot inflate it
+    else{
+      if(ivl===0)ivl=DF_SRS.firstEasy;
+      else ivl=Math.max(ivl+1,ivl===1?DF_SRS.secondMin:0,Math.round(ivl*ease));
+      ease=Math.min(DF_SRS.maxEase,ease+0.05);
+      // spread cards out so they do not all land on the same day
+      if(ivl>=7)ivl+=Math.round(ivl*0.05*((rand===undefined?Math.random():rand)*2-1));
+    }
+    ivl=Math.min(DF_SRS.maxDays,ivl);
+    learning=false;due=dfDayPlus(today,ivl);
+  }
+  var box=ivl<=1?1:ivl<=3?2:ivl<=6?3:ivl<=14?4:5;
+  return{interval_days:ivl,ease:Math.round(ease*100)/100,lapses:lapses,learning:learning,due_at:due,box:box};
+}
+function dfShuffle(a){a=a.slice();for(var i=a.length-1;i>0;i--){var j=Math.floor(Math.random()*(i+1)),t=a[i];a[i]=a[j];a[j]=t;}return a;}
+// Chooses n cards: unfinished ones first, then due reviews (most overdue, then most fragile) and new cards,
+// with at least a quarter of the places kept for new cards while any remain. useLater tops up with early reviews.
+function dfPickCards(pool,progMap,today,n,useLater){
+  var learning=[],due=[],fresh=[],later=[];
+  dfShuffle(pool).forEach(function(c){
+    var p=progMap[c.id];
+    if(!p)fresh.push(c);
+    else if(p.due_at&&String(p.due_at).slice(0,10)<=today)(p.learning?learning:due).push(c);
+    else later.push(c);
+  });
+  function byDue(a,b){var x=progMap[a.id],y=progMap[b.id];return String(x.due_at||'').localeCompare(String(y.due_at||''))||((x.interval_days||0)-(y.interval_days||0));}
+  due.sort(byDue);later.sort(byDue);
+  var out=learning.slice(0,n),left=n-out.length;
+  var nNew=Math.min(fresh.length,left,Math.max(Math.ceil(n*DF_SRS.newShare),left-due.length));
+  out=out.concat(due.slice(0,left-nNew),fresh.slice(0,nNew));
+  if(useLater&&out.length<n)out=out.concat(later.slice(0,n-out.length));
+  return dfShuffle(out);
 }
 
 /* ===================== FLASHCARD HELPERS ===================== */
