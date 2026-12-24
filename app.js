@@ -10362,7 +10362,7 @@ async function dfOfflineBackgroundCache(decks){
   for(var i=0;i<decks.length;i++){
     var d=decks[i];
     try{
-      var{data:cards}=await sb.from('flashcards').select('*').eq('deck_id',d.id);
+      var{data:cards}=await dfFetchAll(function(){return sb.from('flashcards').select('*').eq('deck_id',d.id);});
       if(cards)dfOfflineSaveCards(d.id,cards);
     }catch(e){}
   }
@@ -10680,16 +10680,22 @@ async function showDailyReview(){
 inner.innerHTML='';
 dailyReviewActive=true;
 const skel=div({});for(var _k=0;_k<3;_k++){skel.append(skelCard([['60%'],['80%'],['40%']]));} inner.append(skel);
-inner.append(h('span',{cls:'chapter',html:'Daily Review'}),h('h1',{style:{fontFamily:"'Plus Jakarta Sans',sans-serif",fontSize:'40px',fontWeight:'700',marginBottom:'8px'},html:'Cards <em class="gold-em">Due Today</em>'}),h('p',{cls:'muted',style:{fontSize:'14px',marginBottom:'40px'},html:'Pulls due cards from every deck you have access to, using spaced repetition.'}));
-var deckQuery=(isFree&&!isInTrial())?sb.from('flashcard_decks').select('id').eq('type','flashcard').eq('is_global',true).is('user_id',null):sb.from('flashcard_decks').select('id').or('user_id.eq.'+S.user.id+',user_id.is.null').neq('type','riddle').neq('type','emoji');
-const{data:accessDecks}=await deckQuery;
-const deckIds=(accessDecks||[]).map(function(d){return d.id;});
-let poolCards=[],progMap={},boxMap2={};
+inner.append(h('span',{cls:'chapter',html:'Daily Review'}),h('h1',{style:{fontFamily:"'Plus Jakarta Sans',sans-serif",fontSize:'40px',fontWeight:'700',marginBottom:'8px'},html:'Cards <em class="gold-em">Due Today</em>'}),h('p',{cls:'muted',style:{fontSize:'14px',marginBottom:'40px'},html:'Cards from the Deo Fortis Daily Review deck, using spaced repetition.'}));
+// Daily Review comes only from the decks marked for it on the upload screen, the same for everyone.
+const{data:reviewDecks,error:reviewErr}=await sb.from('flashcard_decks').select('id').eq('daily_review',true);
+const deckIds=(reviewDecks||[]).map(function(d){return d.id;});
+let poolCards=[],progMap={},boxMap2={},loadFailed=!!reviewErr;
 if(deckIds.length){
-  const{data:allC}=await sb.from('flashcards').select('*').in('deck_id',deckIds);
-  poolCards=allC||[];
-  const{data:progressData}=await sb.from('flashcard_progress').select('*').eq('user_id',S.user.id);
-  (progressData||[]).forEach(function(p){progMap[p.flashcard_id]=p;boxMap2[p.flashcard_id]=p.box;});
+  const allC=await dfFetchAll(function(){return sb.from('flashcards').select('*').in('deck_id',deckIds);});
+  const progressRes=await dfFetchAll(function(){return sb.from('flashcard_progress').select('*').eq('user_id',S.user.id);});
+  loadFailed=!!(allC.error||progressRes.error);
+  poolCards=allC.data||[];
+  (progressRes.data||[]).forEach(function(p){progMap[p.flashcard_id]=p;boxMap2[p.flashcard_id]=p.box;});
+}
+if(loadFailed||!poolCards.length){
+  skel.remove();
+  inner.append(div({cls:'card',style:{textAlign:'center',padding:'40px 20px'}},[h('p',{style:{fontSize:'14px',color:'var(--dim)'}},[loadFailed?'Daily Review could not load. Check your connection and try again.':'The Daily Review cards are not available yet.'])]));
+  return;
 }
 skel.remove();
 var _dailyResume=dfSavedResume(true);
@@ -10739,7 +10745,7 @@ if(!goalSet&&!lockInfo){
 
 card.append(h('span',{cls:'chapter',html:'Today\u2019s Session'}));
 card.append(h('h2',{style:{fontFamily:"'Plus Jakarta Sans',sans-serif",fontSize:'28px',marginBottom:'8px'},html:'Daily Review'}));
-card.append(h('p',{cls:'muted',style:{fontSize:'14px',marginBottom:'8px'},html:dueCards.length+' due \u00b7 '+newCards.length+' new \u00b7 '+poolCards.length+' total across your decks'}));
+card.append(h('p',{cls:'muted',style:{fontSize:'14px',marginBottom:'8px'},html:dueCards.length+' due \u00b7 '+newCards.length+' new \u00b7 '+poolCards.length+' in the Daily Review deck'}));
 var sessionCards=null,lockedSession=false;
 if(lockInfo){
   var _needed=Math.max(0,lockInfo.required-lockInfo.done);
@@ -10808,7 +10814,7 @@ selDeck=deck;
 var allCards=null,deckOffline=false;
 try{
   if(!navigator.onLine)throw new Error('offline');
-  const{data,error}=await (deck._deckIds?sb.from('flashcards').select('*').in('deck_id',deck._deckIds):sb.from('flashcards').select('*').eq('deck_id',deck.id));
+  const{data,error}=await dfFetchAll(function(){return deck._deckIds?sb.from('flashcards').select('*').in('deck_id',deck._deckIds):sb.from('flashcards').select('*').eq('deck_id',deck.id);});
   if(error)throw error;
   allCards=data;
   if(allCards&&!deck._deckIds)dfOfflineSaveCards(deck.id,allCards);
@@ -10820,7 +10826,7 @@ if(!allCards||!allCards.length){alert(deckOffline?'This deck isn\'t saved for of
 var progressMap={},boxMap={};
 try{
   if(navigator.onLine){
-    const{data:progressData}=await sb.from('flashcard_progress').select('*').eq('user_id',S.user.id);
+    const{data:progressData}=await dfFetchAll(function(){return sb.from('flashcard_progress').select('*').eq('user_id',S.user.id);});
     (progressData||[]).forEach(p=>{progressMap[p.flashcard_id]=p.difficulty;boxMap[p.flashcard_id]=p.box;});
   }
 }catch(e){}
@@ -14221,7 +14227,7 @@ async function reenrollStep2(userId,name,done,tier){
     tier=Number(prompt('Select a package (required). Type 1, 2 or 3:\n1 = $169 Monthly\n2 = $329 Monthly\n3 = $250 Shared'));
     if([1,2,3].indexOf(tier)===-1){alert('Re-enrolment needs a package.');return;}
   }
-  var up=await sb.from('tutoring_students').update({package_tier:(cur&&cur.data&&cur.data.package_tier)||tier,active:true,step:2,step1_completed_at:(cur&&cur.data&&cur.data.completed_at)||null,completed_at:null,step2_enrolled_at:new Date().toISOString()}).eq('user_id',userId);
+  var up=await sb.from('tutoring_students').update({package_tier:(cur&&cur.data&&cur.data.package_tier)||tier,active:true,step:2,flashcard_lock:false,step1_completed_at:(cur&&cur.data&&cur.data.completed_at)||null,completed_at:null,step2_enrolled_at:new Date().toISOString()}).eq('user_id',userId);
   if(up.error){alert('Re-enroll failed: '+up.error.message+'\n\nHave you run the Step 2 setup SQL first?');return;}
   if(done)done();
 }
@@ -14262,7 +14268,7 @@ function openEnroll(){
           if(!tier){alert('Select the student\u2019s package first.');pkgSel.focus();return;}
           if(isDone){await reenrollStep2(p.id,p.full_name||'this student',function(){completedIds[p.id]=false;enrolledIds[p.id]=true;row.remove();},tier);return;}
           addBtn.disabled=true;
-          var rowIns={user_id:p.id,enrolled_by:S.user.id,step:enrollStep,package_tier:tier};if(enrollStep===2)rowIns.step2_enrolled_at=new Date().toISOString();
+          var rowIns={user_id:p.id,enrolled_by:S.user.id,step:enrollStep,package_tier:tier,flashcard_lock:false};if(enrollStep===2)rowIns.step2_enrolled_at=new Date().toISOString();
           var ins=await sb.from('tutoring_students').insert(rowIns);
           if(ins.error){alert('Enroll failed: '+ins.error.message+(enrollStep===2?'\n\nHave you run the Step 2 setup SQL first?':''));addBtn.disabled=false;return;}
           enrolledIds[p.id]=true;row.remove();
@@ -15587,6 +15593,10 @@ const deckFreeToggleWrap=div({style:{display:'flex',alignItems:'center',gap:'10p
 const deckFreeToggle=h('input',{type:'checkbox'});
 deckFreeToggle.style.width='16px';deckFreeToggle.style.height='16px';deckFreeToggle.style.accentColor='var(--gold)';
 deckFreeToggleWrap.append(deckFreeToggle,h('span',{style:{fontFamily:"Inter,sans-serif",fontSize:'13px',color:'var(--text)'},html:'Make available to free tier users'}));
+const deckDailyWrap=div({style:{display:'flex',alignItems:'center',gap:'10px',marginBottom:'16px',padding:'12px',background:'var(--card2)',border:'1px solid var(--gold-border)',borderRadius:'4px'}});
+const deckDailyToggle=h('input',{type:'checkbox'});
+deckDailyToggle.style.width='16px';deckDailyToggle.style.height='16px';deckDailyToggle.style.accentColor='var(--gold)';
+deckDailyWrap.append(deckDailyToggle,h('span',{style:{fontFamily:"Inter,sans-serif",fontSize:'13px',color:'var(--text)'},html:'Use for Daily Review (every student reviews from the decks marked like this)'}));
 const flashListDiv=div({style:{marginTop:'24px'}});
 async function loadFlashcardList(){
   flashListDiv.innerHTML='';
@@ -15596,7 +15606,8 @@ async function loadFlashcardList(){
   for(const deck of decks){
     const{count}=await sb.from('flashcards').select('*',{count:'exact',head:true}).eq('deck_id',deck.id);
     const row=div({style:{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'10px 0',borderBottom:'1px solid var(--border)'}},[ 
-      h('div',{style:{fontFamily:"Inter,sans-serif",fontSize:'12px',color:'var(--text)'}},[ deck.name+' · '+(count||0)+' cards']),
+      h('div',{style:{fontFamily:"Inter,sans-serif",fontSize:'12px',color:'var(--text)',flex:'1'}},[ deck.name+' · '+(count||0)+' cards'+(deck.daily_review?' · DAILY REVIEW':'')]),
+      btn(deck.daily_review?'Remove from Daily Review':'Mark for Daily Review','btn-outline',async()=>{const up=await sb.from('flashcard_decks').update({daily_review:!deck.daily_review}).eq('id',deck.id);if(up.error){alert('Could not change it: '+up.error.message);return;}loadFlashcardList();},{style:{padding:'4px 12px',fontSize:'10px',marginRight:'8px',color:'var(--gold)',borderColor:'var(--gold-border)'}}),
       btn('Delete','btn-outline',async()=>{if(!confirm('Delete "'+deck.name+'" and all its cards?'))return;await sb.from('flashcards').delete().eq('deck_id',deck.id);await sb.from('flashcard_decks').delete().eq('id',deck.id);loadFlashcardList();},{style:{padding:'4px 12px',fontSize:'10px',color:'#ff4444',borderColor:'#ff4444'}})
     ]);
     flashListDiv.append(row);
@@ -15605,19 +15616,27 @@ async function loadFlashcardList(){
 fi.onchange=async e=>{
 const file=e.target.files[0];if(!file)return;
 upSt.style.display='block';upSt.textContent='Uploading...';
-const text=await file.text();const lines=text.split('\n').filter(l=>l.trim());
+const parsed=dfParseCardCsv(await file.text());
+if(!parsed.cards.length){upSt.textContent='No valid cards found';return;}
 const deckTopic=dnI.value||file.name.replace('.csv','');
 const{data:deck,error:deckErr}=await sb.from('flashcard_decks').insert({name:deckTopic,type:'flashcard',topic:deckTopic,user_id:null,is_global:deckFreeToggle.checked}).select().single();
 if(deckErr){console.error('Deck insert error:',deckErr);upSt.textContent='Error: '+deckErr.message;return;}
 if(!deck){upSt.textContent='Error: No deck returned';return;}
-const cards=lines.map(line=>{const parts=line.split(',');return{deck_id:deck.id,question:parts[0]?.trim(),answer:parts.slice(1).join(',').trim()};}).filter(c=>c.question&&c.answer);
-if(!cards.length){upSt.textContent='No valid cards found';return;}
-const{error:cardsErr}=await sb.from('flashcards').insert(cards);
-if(cardsErr){console.error('Cards insert error:',cardsErr);upSt.textContent='Error: '+cardsErr.message;return;}
-upSt.textContent='✓ Uploaded '+cards.length+' cards!';loadFlashcardList();setTimeout(()=>upSt.style.display='none',3000);
+const cards=parsed.cards.map(c=>({deck_id:deck.id,question:c.question,answer:c.answer}));
+for(let at=0;at<cards.length;at+=500){
+  upSt.textContent='Uploading '+at+' of '+cards.length+'...';
+  const{error:cardsErr}=await sb.from('flashcards').insert(cards.slice(at,at+500));
+  if(cardsErr){console.error('Cards insert error:',cardsErr);await sb.from('flashcards').delete().eq('deck_id',deck.id);await sb.from('flashcard_decks').delete().eq('id',deck.id);upSt.textContent='Error, nothing was saved: '+cardsErr.message;return;}
+}
+// Marked only once every card is in, so students never see a half-uploaded deck.
+if(deckDailyToggle.checked){
+  const{error:markErr}=await sb.from('flashcard_decks').update({daily_review:true}).eq('id',deck.id);
+  if(markErr){upSt.textContent='Cards uploaded, but the deck was not marked for Daily Review: '+markErr.message;loadFlashcardList();return;}
+}
+upSt.textContent='✓ Uploaded '+cards.length+' cards'+(parsed.skipped?' ('+parsed.skipped+' lines skipped: no question or answer)':'')+'!';fi.value='';loadFlashcardList();
 };
 const ex=div({style:{background:'var(--bg)',border:'1px dashed var(--border)',borderRadius:'4px',padding:'32px',marginBottom:'20px'}});
-ex.append(div({cls:'mono',style:{marginBottom:'12px'},html:'Example:'}),div({style:{background:'var(--card)',border:'1px solid var(--border)',borderRadius:'2px',padding:'12px',marginBottom:'16px'},html:'<p style="font-family:\'DM Mono\',monospace;font-size:12px;color:var(--muted);line-height:1.8">What causes malaria?, Plasmodium falciparum<br>What stain is used for TB?, Ziehl-Neelsen stain</p>'}),field('Deck Name',dnI),deckFreeToggleWrap,fi);
+ex.append(div({cls:'mono',style:{marginBottom:'12px'},html:'Example:'}),div({style:{background:'var(--card)',border:'1px solid var(--border)',borderRadius:'2px',padding:'12px',marginBottom:'16px'},html:'<p style="font-family:\'DM Mono\',monospace;font-size:12px;color:var(--muted);line-height:1.8">What causes malaria?, Plasmodium falciparum<br>What stain is used for TB?, Ziehl-Neelsen stain</p>'}),field('Deck Name',dnI),deckFreeToggleWrap,deckDailyWrap,fi);
 card.append(ex,upSt,flashListDiv);content.innerHTML='';content.append(card);
 (async()=>{await loadFlashcardList();})();
 }
@@ -18406,6 +18425,65 @@ function dfReportFormModal(s,existing,opts){
   document.body.appendChild(overlay);
 }
 
+/* ===================== FLASHCARD HELPERS ===================== */
+// Supabase returns at most 1000 rows per request, so big decks are read page by page.
+async function dfFetchAll(makeQuery){
+  var out=[];
+  for(var from=0;;from+=1000){
+    var r=await makeQuery().order('id').range(from,from+999);
+    if(r.error)return{data:null,error:r.error};
+    out=out.concat(r.data||[]);
+    if(!r.data||r.data.length<1000)return{data:out,error:null};
+  }
+}
+// question,answer per line. Fields wrapped in quotes (as Excel and Sheets export them) may contain commas and line breaks.
+function dfParseCardCsv(text){
+  text=String(text||'').replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n');
+  var cards=[],skipped=0,i=0,n=text.length;
+  function lineEnd(from){var e=text.indexOf('\n',from);return e<0?n:e;}
+  function quoted(from){
+    if(text[from]!=='"')return null;
+    for(var j=from+1,v='';j<n;j++){
+      if(text[j]!=='"'){v+=text[j];continue;}
+      if(text[j+1]==='"'){v+='"';j++;continue;}
+      return{v:v,end:j+1};
+    }
+    return null;
+  }
+  while(i<n){
+    var eol=lineEnd(i),q,a,s;
+    var qf=quoted(i);
+    if(qf&&text[qf.end]===','){q=qf.v;s=qf.end+1;}
+    else{
+      var c=text.indexOf(',',i);
+      if(c<0||c>eol){if(text.slice(i,eol).trim())skipped++;i=eol+1;continue;}
+      q=text.slice(i,c);s=c+1;
+    }
+    while(text[s]===' ')s++;
+    var af=quoted(s);
+    if(af&&/^[ \t,]*$/.test(text.slice(af.end,lineEnd(af.end)))){a=af.v;eol=lineEnd(af.end);}
+    else{eol=lineEnd(s);a=text.slice(s,eol).replace(/,{2,}\s*$/,'');}
+    q=q.trim();a=a.trim();
+    if(q&&a)cards.push({question:q,answer:a});else skipped++;
+    i=eol+1;
+  }
+  return{cards:cards,skipped:skipped};
+}
+// Super admin: the daily flashcard lock for one student. New enrolments start with it off.
+function dfStudentLockToggle(studentId,isOn){
+  var on=!!isOn;
+  var b=btn('','btn-outline',async function(){
+    b.disabled=true;
+    var r=await sb.rpc('set_student_flashcard_lock',{p_student:studentId,p_on:!on});
+    b.disabled=false;
+    if(r&&r.error){alert('Could not change it: '+r.error.message);return;}
+    on=!on;paint();
+  },{style:{fontSize:'11px',padding:'6px 14px'}});
+  function paint(){b.textContent=on?'Lock ON \u00b7 turn off':'Lock OFF \u00b7 turn on';b.style.color=on?'var(--teal)':'var(--gold)';}
+  paint();
+  return b;
+}
+
 /* ===================== DAILY FLASHCARD LOCK: STUDENT SIDE ===================== */
 var dfStudentLock={overlay:null,lastUser:null,tick:0,checking:false,status:null,tasks:[],pay:null,sig:'',lockDeck:null};
 // Today's date in AST (UTC-4, no daylight saving) as YYYY-MM-DD. A task is overdue once this is later than its due date.
@@ -18617,13 +18695,11 @@ function dfGoalGateShow(list){
     h('div',{cls:'mono',style:{fontSize:'10px',color:'var(--gold)',letterSpacing:'2px',textTransform:'uppercase',marginBottom:'10px'}},['Action needed']),
     h('div',{style:{fontFamily:"'Plus Jakarta Sans',sans-serif",fontSize:'22px',fontWeight:'700',color:'var(--text)',marginBottom:'6px'}},['Set a daily flashcard goal for each student']),
     h('div',{style:{fontFamily:'Inter,sans-serif',fontSize:'13px',color:'var(--dim)',lineHeight:'1.7',marginBottom:'8px'}},['Your profile stays locked until every student below has a daily goal. The minimum is 20 cards a day. If a student does not finish the goal within the day, their profile locks until it is done.']),
-    h('div',{style:{fontFamily:'Inter,sans-serif',fontSize:'13px',color:'var(--muted)',lineHeight:'1.7',marginBottom:'16px'}},['Please tell every student to build flashcards for all the systems they have covered. Each student needs at least 20 cards, and a good set for every system studied so far.'])
+    h('div',{style:{fontFamily:'Inter,sans-serif',fontSize:'13px',color:'var(--muted)',lineHeight:'1.7',marginBottom:'16px'}},['Daily Review uses the shared Deo Fortis deck. Cards a student studies from their own decks also count.'])
   );
   list.forEach(function(it){
     var row=div({style:{padding:'12px 0',borderTop:'1px solid var(--border)'}},[]);
-    var n=Number(it.cards_available)||0;
     row.append(h('div',{style:{fontSize:'14px',color:'var(--text)',marginBottom:'4px'}},[it.full_name||'Student']));
-    row.append(h('div',{style:{fontSize:'11px',color:n<20?'#ff8888':'var(--dim)',marginBottom:'8px'}},[n+' flashcards available'+(n<20?'. Fewer than 20: ask this student to build more.':'')]));
     var inp=h('input',{cls:'input',type:'number',min:'20',style:{width:'90px',marginRight:'8px'}},[]);
     inp.value='20';
     var msg=h('span',{style:{fontSize:'11px',marginLeft:'8px',color:'#ff4444'}},['']);
@@ -18695,6 +18771,13 @@ function dfGoalControl(studentId){
     div({style:{display:'flex',alignItems:'center',flexWrap:'wrap'}},[deckSel,deckSave,deckSt]),
     h('div',{style:{fontSize:'10px',color:'var(--dim)',marginTop:'6px',lineHeight:'1.5'}},['If the student is locked for flashcards, the lock screen takes them straight to this deck instead of Daily Review.'])
   );
+  if(dfIsSuperAdminLock()){
+    var lockRow=div({style:{marginTop:'14px'}},[h('div',{cls:'mono',style:{fontSize:'10px',color:'var(--muted)',textTransform:'uppercase',letterSpacing:'1px',marginBottom:'6px'}},['Flashcard lock for this student'])]);
+    wrap.append(lockRow);
+    sb.from('tutoring_students').select('flashcard_lock').eq('user_id',studentId).maybeSingle().then(function(r){
+      if(r&&r.data)lockRow.append(dfStudentLockToggle(studentId,r.data.flashcard_lock));
+    });
+  }
   return wrap;
 }
 // Adds the lock label and Release button to a tutor-side task row.
@@ -18733,7 +18816,7 @@ async function dfRenderFlashLockTab(box){
   var card=div({cls:'card',style:{padding:'20px',maxWidth:'680px'}},[]);
   card.append(
     h('h3',{style:{fontFamily:"'Plus Jakarta Sans',sans-serif",fontSize:'18px',marginBottom:'8px'}},['Daily flashcard lock']),
-    h('p',{style:{fontSize:'13px',color:'var(--dim)',lineHeight:'1.7',marginBottom:'12px'}},['When ON, every active tutoring student must finish their Daily Review each day: at least 20 cards, or the goal their tutor set, with a hidden minimum of 20 seconds a card. If it is not done by midnight AST their profile locks until it is, and any cards missed on earlier days carry over and are added to the next day\u2019s requirement until they are done. Tutors are blocked until they set a goal for each of their students. Task locks set by tutors keep working whether this switch is on or off.']),
+    h('p',{style:{fontSize:'13px',color:'var(--dim)',lineHeight:'1.7',marginBottom:'12px'}},['When ON, every tutoring student whose own lock is switched on below must finish their cards each day: at least 20, or the goal their tutor set, with a hidden minimum of 10 seconds a card. Cards from Daily Review and from their own decks both count. If it is not done by midnight AST their profile locks until it is, and any cards missed on earlier days carry over and are added to the next day\u2019s requirement until they are done. Tutors are blocked until they set a goal for each of their students. Task locks set by tutors keep working whether this switch is on or off.']),
     h('p',{style:{fontSize:'13px',fontWeight:'700',color:on?'var(--teal)':'var(--gold)',marginBottom:'12px'}},[on?'ON':'OFF'])
   );
   card.append(btn(on?'Switch off':'Switch on','btn-gold',async function(){
@@ -18744,6 +18827,21 @@ async function dfRenderFlashLockTab(box){
     await dfRenderFlashLockTab(box);
   },{style:{padding:'8px 18px',fontSize:'12px'}}));
   box.append(card);
+  var list=div({cls:'card',style:{padding:'20px',maxWidth:'680px',marginTop:'16px'}},[
+    h('h3',{style:{fontFamily:"'Plus Jakarta Sans',sans-serif",fontSize:'18px',marginBottom:'8px'}},['Lock by student']),
+    h('p',{style:{fontSize:'13px',color:'var(--dim)',lineHeight:'1.7',marginBottom:'12px'}},['Newly enrolled students start with the lock off. Turn it on when they are ready. The main switch above must also be ON.'])
+  ]);
+  box.append(list);
+  var st=await sb.from('tutoring_students').select('user_id,flashcard_lock').eq('active',true);
+  if(st.error){list.append(h('p',{style:{fontSize:'12px',color:'#ff4444'}},['Could not load students: '+st.error.message]));}
+  else{
+    var names={};
+    var pr=await sb.from('profiles').select('id,full_name').in('id',(st.data||[]).map(function(x){return x.user_id;}));
+    (pr.data||[]).forEach(function(x){names[x.id]=x.full_name;});
+    (st.data||[]).sort(function(a,b){return String(names[a.user_id]||'').localeCompare(String(names[b.user_id]||''));}).forEach(function(x){
+      list.append(div({style:{display:'flex',justifyContent:'space-between',alignItems:'center',gap:'12px',padding:'8px 0',borderTop:'1px solid var(--border)'}},[h('span',{style:{fontSize:'13px',color:'var(--text)'}},[names[x.user_id]||'(no name)']),dfStudentLockToggle(x.user_id,x.flashcard_lock)]));
+    });
+  }
   await dfLaunchEmailCard(box);
 }
 
@@ -18864,7 +18962,7 @@ function dfFlashProgress(studentId){
     body.replaceChildren();
     if(!r||r.error||!r.data){body.append(h('span',{style:{fontSize:'12px',color:'var(--dim)'}},['Not available.']));return;}
     var d=r.data;
-    if(!d.enabled){body.append(h('span',{style:{fontSize:'12px',color:'var(--dim)'}},['The daily flashcard lock is switched off.']));return;}
+    if(!d.enabled){body.append(h('span',{style:{fontSize:'12px',color:'var(--dim)'}},['The daily flashcard lock is not on for this student.']));return;}
     if(!d.available){
       body.append(h('div',{style:{fontSize:'13px',color:'#ff8888',lineHeight:'1.6'}},['This student has no flashcards yet, so there is nothing to review. Ask them to request flashcards for the systems they have covered.']));
       return;
