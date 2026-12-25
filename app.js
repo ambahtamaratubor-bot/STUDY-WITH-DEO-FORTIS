@@ -1533,7 +1533,7 @@ function dfWhatsNewCard(kind,opts){
 }
 
 // ───────────────────────────── BUILD A TEST: GUIDE ─────────────────────────────
-const DF_BT_STEPS=['Open Tutoring, then Test Library, and tap \u201cBuild a test\u201d.','Type a topic, for example Stroke or Respiratory physiology.','Choose the student, the number of questions, the mode and a due date.','Tap \u201cFind questions\u201d. Remove any you do not want, or tap \u201cWrong topic\u201d if one does not belong.','Tap \u201cAssign\u201d. The student is emailed. You can preview the test any time under their Assigned Tests.'];
+const DF_BT_STEPS=['Open Tutoring, then Test Library, and tap \u201cBuild a test\u201d.','Type a topic, for example Stroke or Respiratory physiology. A test name is suggested for you, and you can change it.','Tap one or more students, then choose the number of questions, the mode and a due date.','Tap \u201cFind questions\u201d. Remove any you do not want, or tap \u201cWrong topic\u201d if one does not belong.','Tap \u201cAssign\u201d. Each student is emailed. You can preview the test any time under their Assigned Tests.'];
 function dfBuildSteps(){return h('ol',{style:{paddingLeft:'18px',fontSize:'12px',color:'var(--muted)',lineHeight:'1.8'}},DF_BT_STEPS.map(function(t){return h('li',{},[t]);}));}
 function dfBuildTestCard(){
   var key='df_buildtest_seen';
@@ -12936,6 +12936,7 @@ function dfBuildCss(){
    '.bt-chip,.bt-seg button,.bt-mini{font-family:inherit;cursor:pointer;border:1px solid var(--border);background:transparent;color:var(--text);}'+
    '.bt-chip{min-width:48px;padding:10px 14px;border-radius:999px;font-size:13px;font-weight:600;}'+
    '.bt-chip.on,.bt-seg button.on{background:var(--gold);border-color:var(--gold);color:#0F0E0A;}'+
+   '.bt-studs{max-height:190px;overflow-y:auto;}'+
    '.bt-two{display:grid;grid-template-columns:1fr 1fr;gap:0 14px;}.bt-two>div{min-width:0;}'+
    '.bt-seg{display:flex;}.bt-seg button{flex:1;padding:11px;font-size:13px;font-weight:600;}.bt-seg button:first-child{border-radius:8px 0 0 8px;}.bt-seg button:last-child{border-radius:0 8px 8px 0;}'+
    '.bt-body>.btn{margin-top:20px!important;}'+
@@ -12970,7 +12971,10 @@ function renderBuildTest(){
   function paintChips(){Array.prototype.forEach.call(chips.querySelectorAll('button'),function(c){c.className='bt-chip'+(c.textContent===countIn.value?' on':'');});}
   [10,20,30,40].forEach(function(n){chips.append(h('button',{type:'button',cls:'bt-chip',onclick:function(){countIn.value=String(n);paintChips();}},[String(n)]));});
   chips.append(countIn);countIn.oninput=paintChips;paintChips();
-  var studSel=h('select',{cls:'input'},[h('option',{value:''},['Choose a student'])]);
+  var picked={},names={};
+  var studBox=div({cls:'bt-row bt-studs'},[]);
+  function pickedIds(){return Object.keys(picked);}
+  var nameIn=h('input',{cls:'input',maxLength:120,placeholder:'Name this test'});
   var dueIn=h('input',{cls:'input',type:'date'});
   var seg=div({cls:'bt-seg'},[]);
   [['timed','Timed'],['tutor','Tutor']].forEach(function(m){seg.append(h('button',{type:'button',cls:m[0]===mode?'on':'',onclick:function(){mode=m[0];Array.prototype.forEach.call(seg.children,function(c){c.className='';});this.className='on';}},[m[1]]));});
@@ -12991,6 +12995,7 @@ function renderBuildTest(){
     list.innerHTML='';
     if(!found.length)return;
     var go=btn('Assign '+found.length+' questions','btn-gold',assign,{style:{fontSize:'13px',fontWeight:'700',padding:'13px 18px',width:'100%',borderRadius:'8px'}});
+    list.append(div({style:{marginBottom:'12px'}},[label('Test name (suggested, you can change it)'),nameIn]));
     list.append(div({cls:'bt-bar'},[go]));
     found.forEach(function(q,i){
       var row=div({cls:'bt-q'},[]);
@@ -13010,22 +13015,23 @@ function renderBuildTest(){
   var findBtn=btn('Find questions','btn-gold',async function(){
     var topic=topicIn.value.trim();
     if(!topic){say('Type a topic.','#ff4444');return;}
-    if(!studSel.value){say('Choose a student.','#ff4444');return;}
+    if(!pickedIds().length){say('Choose at least one student.','#ff4444');return;}
     findBtn.disabled=true;findBtn.textContent='Finding questions\u2026';found=[];paint();
     say('Searching and reading the questions. A new topic takes longer the first time\u2026');
     try{
-      var j=await call({topic:topic,count:countIn.value,student_id:studSel.value,step:tStep});
-      found=j.questions;usedTopic=topic;paint();
-      if(!found.length)say('No matching questions this student has not had.','var(--gold)');
-      else say(found.length<j.asked?'Found only '+found.length+' of '+j.asked+' for this student.':'Found '+found.length+' questions.','var(--teal)');
+      var j=await call({topic:topic,count:countIn.value,student_ids:pickedIds(),step:tStep});
+      found=j.questions;usedTopic=topic;nameIn.value=j.title||topic;paint();
+      if(!found.length)say('No matching questions that are new to everyone you chose.','var(--gold)');
+      else say(found.length<j.asked?'Found only '+found.length+' of '+j.asked+' new to everyone you chose.':'Found '+found.length+' questions.','var(--teal)');
     }catch(e){say(e.message,'#ff4444');}
     findBtn.disabled=false;findBtn.textContent='Find questions';
   },{style:{fontSize:'13px',fontWeight:'700',padding:'14px 18px',width:'100%',borderRadius:'8px',marginTop:'6px'}});
 
   async function assign(){
-    var sid=studSel.value;if(!sid||!found.length)return;
-    var who=studSel.options[studSel.selectedIndex].textContent;
-    var picks=found.slice(),title=usedTopic+' \u00b7 '+who+' \u00b7 '+new Date().toLocaleDateString('en-GB',{day:'numeric',month:'short'});
+    var sids=pickedIds();if(!sids.length||!found.length)return;
+    if(!nameIn.value.trim()){say('Give the test a name.','#ff4444');nameIn.focus();return;}
+    var who=sids.length===1?names[sids[0]]:sids.length+' students';
+    var picks=found.slice(),title=nameIn.value.trim();
     say('Creating the test\u2026');
     findBtn.disabled=true;list.innerHTML='';
     var testId=null;
@@ -13040,7 +13046,7 @@ function renderBuildTest(){
       var rows=src.map(function(r,i){var o=Object.assign({},r);delete o.id;delete o.created_at;o.test_id=testId;o.position=i+1;return o;});
       var q=await sb.from('tutoring_questions').insert(rows);
       if(q.error)throw q.error;
-      var a=await sb.from('tutoring_assignments').insert({test_id:testId,student_id:sid,assigned_by:S.user.id,due_date:dueIn.value||null,due_time:null});
+      var a=await sb.from('tutoring_assignments').insert(sids.map(function(sid){return{test_id:testId,student_id:sid,assigned_by:S.user.id,due_date:dueIn.value||null,due_time:null};}));
       if(a.error)throw a.error;
       // Carry tutor tips across to the new positions. The test is already assigned if this fails.
       var tips=await sb.from('tutoring_test_tutor_tips').select('test_id,position,tip').in('test_id',src.map(function(r){return r.test_id;}));
@@ -13049,7 +13055,7 @@ function renderBuildTest(){
       var note='';
       if(tipRows.length){var ti=await sb.from('tutoring_test_tutor_tips').insert(tipRows);if(ti.error)note=' Tutor tips could not be copied.';}
       found=[];
-      say('\u2713 Assigned '+rows.length+' questions to '+who+'. They will be emailed.'+note,'var(--teal)');
+      say('\u2713 Assigned '+rows.length+' questions to '+who+'. '+(sids.length===1?'The student':'Each student')+' will be emailed.'+note,'var(--teal)');
     }catch(e){
       if(testId)await sb.from('tutoring_tests').delete().eq('id',testId);
       say('Could not assign: '+(e.message||e),'#ff4444');paint();
@@ -13059,16 +13065,25 @@ function renderBuildTest(){
 
   tBody.append(div({cls:'bt-card'},[
     div({cls:'bt-hero'},[h('div',{cls:'bt-kicker'},['Step '+tStep+' \u00b7 Test builder']),h('h2',{cls:'bt-title'},['Build a ',h('em',{},['test'])]),
-      h('p',{cls:'bt-sub'},['Type a topic to choose from questions already in the library. Ones this student has had, and assessment questions, are left out.'])]),
+      h('p',{cls:'bt-sub'},['Type a topic to choose from questions already in the library. Ones your chosen students have had, and assessment questions, are left out.'])]),
     div({cls:'bt-body'},[
-      label('Topic'),topicIn,label('Student'),studSel,label('Number of questions'),chips,
+      label('Topic'),topicIn,label('Students'),studBox,label('Number of questions'),chips,
       div({cls:'df-two-col bt-two'},[div({},[label('Mode'),seg]),div({},[label('Due date (optional)'),dueIn])]),
       findBtn,status])]),list);
   tBody.insertBefore(h('details',{cls:'card',style:{marginTop:'16px',padding:'16px'}},[h('summary',{style:{cursor:'pointer',fontSize:'13px',color:'var(--gold)'}},['How to use this']),dfBuildSteps()]),list);
 
   (async function(){
     var students=await fetchEnrolled();
-    students.filter(function(s){return (s.step||1)===tStep;}).forEach(function(s){studSel.append(h('option',{value:s.user_id},[s.full_name]));});
+    students.filter(function(s){return (s.step||1)===tStep;}).forEach(function(s){
+      names[s.user_id]=s.full_name;
+      studBox.append(h('button',{type:'button',cls:'bt-chip',onclick:function(){
+        if(picked[s.user_id])delete picked[s.user_id];else picked[s.user_id]=true;
+        this.className='bt-chip'+(picked[s.user_id]?' on':'');
+        // The questions shown were chosen for the earlier list of students, so search again.
+        if(found.length){found=[];paint();say('Students changed. Tap Find questions again.','var(--gold)');}
+      }},[s.full_name]));
+    });
+    if(!studBox.children.length)studBox.append(h('span',{cls:'bt-sub'},['No active Step '+tStep+' students.']));
   })();
 }
 
