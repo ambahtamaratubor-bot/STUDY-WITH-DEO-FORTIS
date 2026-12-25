@@ -607,6 +607,25 @@ let signingUp=false;
 let payLinks={monthly:'#',sixmonth:'#',yearly:'#'};
 sb.from('admin_settings').select('link_monthly,link_sixmonth,link_yearly').single().then(({data})=>{if(data)payLinks={monthly:data.link_monthly||'#',sixmonth:data.link_sixmonth||'#',yearly:data.link_yearly||'#'};});
 function go(p){if(p==='dashboard')S.viewStep1=false;dfRefreshEvidence();S.page=p;dfStudentLockApply();try{localStorage.setItem('df-page',p);}catch(e){}if(window._goT)clearTimeout(window._goT);window._goT=setTimeout(render,0);}
+// Asks the AI to fill a new recall request from the library straight away.
+async function dfAutoRecall(id,topic,parent,after){
+  if(!parent)return;
+  if(!document.getElementById('df-ar-css')){var st=document.createElement('style');st.id='df-ar-css';st.textContent='.df-spin{display:inline-block;width:14px;height:14px;border-radius:50%;border:2px solid var(--gold-border);border-top-color:var(--gold);animation:df-spin .8s linear infinite;margin-right:8px;vertical-align:-2px;}@keyframes df-spin{to{transform:rotate(360deg);}}';document.head.appendChild(st);}
+  var box=document.createElement('div');
+  box.style.cssText='border:1px solid var(--gold-border);border-radius:8px;padding:12px 14px;margin-bottom:12px;font-size:13px;background:var(--gold-subtle);';
+  function show(t,busy){box.textContent='';if(busy){var sp=document.createElement('span');sp.className='df-spin';box.appendChild(sp);}box.appendChild(document.createTextNode(t));}
+  show('Searching the library for \u201c'+topic+'\u201d\u2026 this can take a minute.',true);
+  parent.insertBefore(box,after.nextSibling);
+  try{
+    var sess=await sb.auth.getSession();
+    var res=await fetch(SURL+'/functions/v1/recall-builder',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+sess.data.session.access_token,'apikey':SKEY},body:JSON.stringify({recall_id:id})});
+    var j=await res.json();
+    if(j.done){
+      var parts=[];if(j.cards)parts.push(j.cards+' flashcards (in Flashcards)');if(j.vignettes)parts.push(j.vignettes+' vignettes (in Q-Bank)');
+      show('\u2713 Ready now: '+parts.join(' and ')+' for \u201c'+topic+'\u201d. Look for the PERSONAL badge.');
+    }else show('Your request for \u201c'+topic+'\u201d is with our team.');
+  }catch(e){show('Your request for \u201c'+topic+'\u201d was sent. We will let you know when it is ready.');}
+}
 function isInTrial(){return S.profile?.is_free_tier===true&&S.inTrial===true;}
 sb.auth.onAuthStateChange(function(event,session){
   if(signingUp)return;
@@ -10046,7 +10065,7 @@ attachmentName=cfg._pendingAttachment.name;
 const isFreeTier=S.profile?.is_free_tier===true;
 const styleStr=cfg.recallStyles.join(', ');
 const fullDetails=(cfg.recallDetails+(recallPriority?'\nPriority: '+recallPriority+' first':'')).trim();
-const insRes=await sb.from('recall_requests').insert({user_id:S.user.id,user_name:S.profile?.full_name,user_email:S.profile?.email,topic:cfg.topic,style:styleStr,details:fullDetails,quantity:parseInt(qtyI.value)||0,status:'pending',attachment_data:attachmentData,attachment_name:attachmentName,is_free_tier:isFreeTier});
+const insRes=await sb.from('recall_requests').insert({user_id:S.user.id,user_name:S.profile?.full_name,user_email:S.profile?.email,topic:cfg.topic,style:styleStr,details:fullDetails,quantity:parseInt(qtyI.value)||0,status:'pending',attachment_data:attachmentData,attachment_name:attachmentName,is_free_tier:isFreeTier}).select('id').single();
 if(insRes&&insRes.error){reqValidationMsg.style.display='block';reqValidationMsg.textContent='Your request could not be sent: '+insRes.error.message+'. Please try again.';return;}
 if(isFreeTier&&!isInTrial()){const warningDiv=div({style:{background:'rgba(184,146,46,0.1)',border:'1px solid var(--gold)',borderRadius:'4px',padding:'12px 16px',marginTop:'16px',fontFamily:"'Plus Jakarta Sans',sans-serif",fontSize:'12px',color:'var(--gold)',textAlign:'center'}},[h('span',{style:{display:'block'}},['⚠️ Your request was received.']),h('span',{style:{display:'block',marginTop:'4px'}},['However, as a free tier member it will not be fulfilled. Upgrade to unlock active recall.'])]);ro.append(warningDiv);}
 requestCount++;
@@ -10054,6 +10073,7 @@ requestCountDiv.style.display='block';
 requestCountDiv.textContent='✓ '+requestCount+(requestCount===1?' request':' requests')+' sent this session.';
 sentMsg.style.display='block';
 sentMsg.innerHTML='Request sent! Submit another topic below, or start your session.';
+if(insRes&&insRes.data)dfAutoRecall(insRes.data.id,cfg.topic,sentMsg.parentNode,sentMsg);
 cfg.recallStyles=[];cfg.recallDetails='';cfg._pendingAttachment=null;attachStatus.style.display='none';recallPriority='';
 [flashcardBtn,vignetteBtn,theoryBtn].forEach(function(b){b.style.background='transparent';b.style.color='var(--muted)';b.style.border='1px solid var(--border)';});
 qtyI.value='';detI.value='';attachI.value='';
@@ -11339,7 +11359,7 @@ if(sv){const st=JSON.parse(sv);st.flagged=flagged;sessionStorage.setItem('vignet
 updateQ();
 },{style:{fontSize:'10px',padding:'4px 10px',color:flagged[q.id]?'var(--gold)':'var(--muted)',borderColor:flagged[q.id]?'var(--gold)':'var(--border)'}});
 qHeader.append(flagBtn);
-qCard.append(qHeader);renderQuestionText(q.question,qCard);qCard.append(dfReasoningPad(q.id,'vignette'));
+qCard.append(qHeader);appendMediaSafely(qCard,q.media);renderQuestionText(q.question,qCard);qCard.append(dfReasoningPad(q.id,'vignette'));
 mainArea.append(qCard);
 // Highlight functionality
 function dfHlPersistVignette(){
