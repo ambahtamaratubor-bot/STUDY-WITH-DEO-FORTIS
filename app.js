@@ -12946,7 +12946,15 @@ function dfBuildCss(){
    '.bt-num{width:24px;height:24px;border-radius:50%;background:var(--gold);color:#0F0E0A;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0;}'+
    '.bt-tag{font-size:10px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:var(--gold);background:var(--gold-subtle);border-radius:999px;padding:4px 10px;}'+
    '.bt-stem{font-size:13px;line-height:1.65;margin-bottom:6px;}.bt-why{font-size:11px;color:var(--muted);margin-bottom:10px;}'+
-   '.bt-mini{font-size:11px;padding:6px 12px;border-radius:999px;color:var(--muted);}';
+   '.bt-mini{font-size:11px;padding:6px 12px;border-radius:999px;color:var(--muted);}'+
+   '.bt-load{margin-top:16px;border:1px solid var(--gold-border);border-radius:12px;padding:16px;background:var(--gold-subtle);}'+
+   '.bt-load-head{display:flex;align-items:center;gap:10px;font-size:13px;font-weight:600;}'+
+   '.bt-spin{width:18px;height:18px;border-radius:50%;border:2px solid var(--gold-border);border-top-color:var(--gold);animation:bt-spin .8s linear infinite;flex-shrink:0;}'+
+   '@keyframes bt-spin{to{transform:rotate(360deg);}}'+
+   '.bt-track{height:6px;border-radius:999px;background:var(--border);overflow:hidden;margin:12px 0 10px;}.bt-fill{height:100%;background:var(--gold);transition:width .5s;}'+
+   '.bt-stats{display:flex;gap:18px;flex-wrap:wrap;font-size:11px;color:var(--muted);}.bt-stats b{display:block;font-size:20px;color:var(--gold);}'+
+   '.bt-step{display:flex;gap:10px;align-items:center;font-size:12px;margin-top:10px;color:var(--muted);}.bt-step.done,.bt-step.now{color:var(--text);}'+
+   '.bt-dot{width:18px;text-align:center;color:var(--teal);flex-shrink:0;}';
   document.head.appendChild(st);
 }
 function dfBuildNote(){
@@ -12973,6 +12981,7 @@ function renderBuildTest(){
   chips.append(countIn);countIn.oninput=paintChips;paintChips();
   var picked={},names={};
   var studBox=div({cls:'bt-row bt-studs'},[]);
+  var dfStudentFind=dfStudentSearch([studBox]);
   function pickedIds(){return Object.keys(picked);}
   var nameIn=h('input',{cls:'input',maxLength:120,placeholder:'Name this test'});
   var dueIn=h('input',{cls:'input',type:'date'});
@@ -12981,13 +12990,44 @@ function renderBuildTest(){
   var status=div({style:{fontSize:'12px',marginTop:'12px',display:'none'}},[]);
   function say(m,c){status.textContent=m;status.style.color=c||'var(--muted)';status.style.display='block';}
   var list=div({style:{marginTop:'16px'}},[]);
+  var loader=div({cls:'bt-load',style:{display:'none'}},[]);
+  function loading(title,pct,stats){
+    status.style.display='none';loader.style.display='block';loader.innerHTML='';
+    loader.append(div({cls:'bt-load-head'},[h('span',{cls:'bt-spin'},[]),h('span',{},[title])]));
+    loader.append(div({cls:'bt-track'},[div({cls:'bt-fill',style:{width:pct+'%'}},[])]));
+    if(stats)loader.append(div({cls:'bt-stats'},stats.map(function(x){return div({},[h('b',{},[String(x[0])]),h('span',{},[x[1]])]);})));
+  }
+  function loadingDone(){loader.style.display='none';loader.innerHTML='';}
+  function showSearch(e){
+    if(e.stage==='plan')loading('Understanding your topic\u2026',8);
+    else if(e.stage==='search')loading('Searching the library\u2026',18);
+    else if(e.stage==='read'){
+      var pct=25+Math.round(70*Math.min(1,Math.max(e.matched/e.target,e.read/(e.read+e.left||1))));
+      loading('Reading the questions\u2026',pct,[[e.searched,'possible'],[e.read,'newly read'],[e.matched,'matching so far']]);
+    }
+  }
 
-  async function call(payload){
+  async function call(payload,onStep){
     var sess=await sb.auth.getSession();
     var tok=sess&&sess.data&&sess.data.session&&sess.data.session.access_token;
     var res=await fetch(SURL+'/functions/v1/test-builder',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+tok,'apikey':SKEY},body:JSON.stringify(payload)});
-    var j=null;try{j=await res.json();}catch(e){}
-    if(!res.ok||!j||j.error)throw new Error((j&&j.error)||('Error '+res.status));
+    var j=null,status_=res.status;
+    if((res.headers&&res.headers.get('content-type')||'').indexOf('ndjson')>=0){
+      var reader=res.body.getReader(),dec=new TextDecoder(),buf='';
+      for(;;){
+        var chunk=await reader.read();
+        if(chunk.done)break;
+        buf+=dec.decode(chunk.value,{stream:true});
+        var lines=buf.split('\n');buf=lines.pop();
+        lines.forEach(function(line){
+          if(!line)return;
+          var ev=JSON.parse(line);
+          if(ev.stage==='done'){j=ev.body;status_=ev.status;}else if(onStep)onStep(ev);
+        });
+      }
+      if(!j)throw new Error('The search stopped before it finished. Please try again.');
+    }else{try{j=await res.json();}catch(e){}}
+    if(status_>=400||!j||j.error)throw new Error((j&&j.error)||('Error '+status_));
     return j;
   }
 
@@ -13017,13 +13057,14 @@ function renderBuildTest(){
     if(!topic){say('Type a topic.','#ff4444');return;}
     if(!pickedIds().length){say('Choose at least one student.','#ff4444');return;}
     findBtn.disabled=true;findBtn.textContent='Finding questions\u2026';found=[];paint();
-    say('Searching and reading the questions. A new topic takes longer the first time\u2026');
+    showSearch({stage:'plan'});
     try{
-      var j=await call({topic:topic,count:countIn.value,student_ids:pickedIds(),step:tStep});
+      var j=await call({topic:topic,count:countIn.value,student_ids:pickedIds(),step:tStep,stream:true},showSearch);
+      loadingDone();
       found=j.questions;usedTopic=topic;nameIn.value=j.title||topic;paint();
       if(!found.length)say('No matching questions that are new to everyone you chose.','var(--gold)');
       else say(found.length<j.asked?'Found only '+found.length+' of '+j.asked+' new to everyone you chose.':'Found '+found.length+' questions.','var(--teal)');
-    }catch(e){say(e.message,'#ff4444');}
+    }catch(e){loadingDone();say(e.message,'#ff4444');}
     findBtn.disabled=false;findBtn.textContent='Find questions';
   },{style:{fontSize:'13px',fontWeight:'700',padding:'14px 18px',width:'100%',borderRadius:'8px',marginTop:'6px'}});
 
@@ -13032,33 +13073,42 @@ function renderBuildTest(){
     if(!nameIn.value.trim()){say('Give the test a name.','#ff4444');nameIn.focus();return;}
     var who=sids.length===1?names[sids[0]]:sids.length+' students';
     var picks=found.slice(),title=nameIn.value.trim();
-    say('Creating the test\u2026');
     findBtn.disabled=true;list.innerHTML='';
+    var steps=['Collecting '+picks.length+' questions','Creating the test','Adding the questions to it','Assigning to '+who,'Copying tutor tips'];
+    function step(i){
+      loading(i<steps.length?steps[i]+'\u2026':'Done',Math.round(100*(i+.3)/steps.length));
+      steps.forEach(function(t,k){loader.append(div({cls:'bt-step'+(k<i?' done':k===i?' now':'')},[h('span',{cls:'bt-dot'},[k<i?'\u2713':k===i?'\u25cf':'\u25cb']),h('span',{},[t])]));});
+    }
+    step(0);loader.scrollIntoView({behavior:'smooth',block:'center'});
     var testId=null;
     try{
       var full=await sb.from('tutoring_questions').select('*').in('id',picks.map(function(q){return q.id;}));
       if(full.error)throw full.error;
       var byId={};(full.data||[]).forEach(function(r){byId[r.id]=r;});
       var src=picks.map(function(q){return byId[q.id];}).filter(Boolean);
+      step(1);
       var t=await sb.from('tutoring_tests').insert({title:title,mode:mode,time_limit:mode==='timed'?Math.ceil(src.length*1.5):null,folder_id:null,built:true,step:tStep,created_by:S.user.id}).select().single();
       if(t.error)throw t.error;
       testId=t.data.id;
       var rows=src.map(function(r,i){var o=Object.assign({},r);delete o.id;delete o.created_at;o.test_id=testId;o.position=i+1;return o;});
+      step(2);
       var q=await sb.from('tutoring_questions').insert(rows);
       if(q.error)throw q.error;
+      step(3);
       var a=await sb.from('tutoring_assignments').insert(sids.map(function(sid){return{test_id:testId,student_id:sid,assigned_by:S.user.id,due_date:dueIn.value||null,due_time:null};}));
       if(a.error)throw a.error;
+      step(4);
       // Carry tutor tips across to the new positions. The test is already assigned if this fails.
       var tips=await sb.from('tutoring_test_tutor_tips').select('test_id,position,tip').in('test_id',src.map(function(r){return r.test_id;}));
       var tipMap={};(tips.data||[]).forEach(function(x){tipMap[x.test_id+':'+x.position]=x.tip;});
       var tipRows=[];src.forEach(function(r,i){var tip=tipMap[r.test_id+':'+r.position];if(tip)tipRows.push({test_id:testId,position:i+1,tip:tip});});
       var note='';
       if(tipRows.length){var ti=await sb.from('tutoring_test_tutor_tips').insert(tipRows);if(ti.error)note=' Tutor tips could not be copied.';}
-      found=[];
+      found=[];loadingDone();
       say('\u2713 Assigned '+rows.length+' questions to '+who+'. '+(sids.length===1?'The student':'Each student')+' will be emailed.'+note,'var(--teal)');
     }catch(e){
       if(testId)await sb.from('tutoring_tests').delete().eq('id',testId);
-      say('Could not assign: '+(e.message||e),'#ff4444');paint();
+      loadingDone();say('Could not assign: '+(e.message||e),'#ff4444');paint();
     }
     findBtn.disabled=false;
   }
@@ -13067,22 +13117,26 @@ function renderBuildTest(){
     div({cls:'bt-hero'},[h('div',{cls:'bt-kicker'},['Step '+tStep+' \u00b7 Test builder']),h('h2',{cls:'bt-title'},['Build a ',h('em',{},['test'])]),
       h('p',{cls:'bt-sub'},['Type a topic to choose from questions already in the library. Ones your chosen students have had, and assessment questions, are left out.'])]),
     div({cls:'bt-body'},[
-      label('Topic'),topicIn,label('Students'),studBox,label('Number of questions'),chips,
+      label('Topic'),topicIn,label('Students'),dfStudentFind.el,studBox,label('Number of questions'),chips,
       div({cls:'df-two-col bt-two'},[div({},[label('Mode'),seg]),div({},[label('Due date (optional)'),dueIn])]),
-      findBtn,status])]),list);
+      findBtn,loader,status])]),list);
   tBody.insertBefore(h('details',{cls:'card',style:{marginTop:'16px',padding:'16px'}},[h('summary',{style:{cursor:'pointer',fontSize:'13px',color:'var(--gold)'}},['How to use this']),dfBuildSteps()]),list);
 
   (async function(){
     var students=await fetchEnrolled();
     students.filter(function(s){return (s.step||1)===tStep;}).forEach(function(s){
       names[s.user_id]=s.full_name;
-      studBox.append(h('button',{type:'button',cls:'bt-chip',onclick:function(){
+      var chip=h('button',{type:'button',cls:'bt-chip',onclick:function(){
         if(picked[s.user_id])delete picked[s.user_id];else picked[s.user_id]=true;
         this.className='bt-chip'+(picked[s.user_id]?' on':'');
         // The questions shown were chosen for the earlier list of students, so search again.
         if(found.length){found=[];paint();say('Students changed. Tap Find questions again.','var(--gold)');}
-      }},[s.full_name]));
+        this.setAttribute('data-sel',picked[s.user_id]?'1':'0');
+      }},[s.full_name]);
+      chip.setAttribute('data-q',dfSearchKey(s));
+      studBox.append(chip);
     });
+    dfStudentFind.apply();
     if(!studBox.children.length)studBox.append(h('span',{cls:'bt-sub'},['No active Step '+tStep+' students.']));
   })();
 }
@@ -13596,7 +13650,8 @@ function openAssignAssessment(opts){
   function aaSt(m,c){aaStatus.textContent=m;aaStatus.style.color=c||'var(--muted)';aaStatus.style.display='block';}
 
   var assessSel=h('select',{cls:'input',style:{width:'100%',marginBottom:'14px'}},[]);
-  var studWrap=div({style:{marginBottom:'14px'}},[]);
+  var studWrap=div({style:{marginBottom:'14px',maxHeight:'320px',overflowY:'auto'}},[]);
+  var studFind=dfStudentSearch([studWrap]);
   var pickedStudents={};
   var dueInput=h('input',{cls:'input',type:'date',style:{width:'220px',marginBottom:'8px'}});
   var dueTimeInput=h('input',{cls:'input',type:'time',style:{width:'220px',marginBottom:'14px'}});
@@ -13615,7 +13670,7 @@ function openAssignAssessment(opts){
   },{style:{fontSize:'12px',padding:'8px 16px'}});
 
   card.append(h('div',{cls:'mono',style:{fontSize:'10px',color:'var(--muted)',marginBottom:'6px',textTransform:'uppercase',letterSpacing:'1px'},html:'Assessment'}),assessSel);
-  card.append(h('div',{cls:'mono',style:{fontSize:'10px',color:'var(--muted)',marginBottom:'6px',textTransform:'uppercase',letterSpacing:'1px'},html:'Students'}),studWrap);
+  card.append(h('div',{cls:'mono',style:{fontSize:'10px',color:'var(--muted)',marginBottom:'6px',textTransform:'uppercase',letterSpacing:'1px'},html:'Students'}),studFind.el,studWrap);
   card.append(h('div',{cls:'mono',style:{fontSize:'10px',color:'var(--muted)',marginBottom:'6px',textTransform:'uppercase',letterSpacing:'1px'},html:'Due date (optional)'}),dueInput);
   card.append(h('div',{cls:'mono',style:{fontSize:'10px',color:'var(--muted)',marginBottom:'6px',textTransform:'uppercase',letterSpacing:'1px'},html:'Due time (optional)'}),dueTimeInput);
   card.append(h('div',{style:{fontSize:'11px',color:'var(--dim)',marginBottom:'14px'}},['Students can only start on the due date shown above. Students are emailed as soon as you assign it. Use \u201cUnlock now\u201d below to open it early for a specific student.']));
@@ -13667,7 +13722,9 @@ function openAssignAssessment(opts){
       var rowBtn=div({style:{display:'flex',gap:'10px',alignItems:'center',padding:'8px 10px',borderRadius:'4px',cursor:'pointer',border:'1px solid var(--border)',background:'transparent',marginBottom:'6px'}},[]);
       var box=div({style:{width:'18px',height:'18px',borderRadius:'4px',flexShrink:'0',border:'1.5px solid var(--border)',background:'transparent',display:'flex',alignItems:'center',justifyContent:'center',color:'#0F0E0A',fontSize:'12px'}},[]);
       rowBtn.append(box,h('span',{style:{fontSize:'13px',color:'var(--text)'}},[s.full_name+'  '+(s.email?'\u00b7 '+s.email:'')]));
-      rowBtn.onclick=function(){var nv=!pickedStudents[s.user_id];pickedStudents[s.user_id]=nv;box.innerHTML='';if(nv)box.append(h('span',{},['\u2713']));box.style.background=nv?'var(--gold)':'transparent';box.style.borderColor=nv?'var(--gold)':'var(--border)';rowBtn.style.borderColor=nv?'var(--gold)':'var(--border)';rowBtn.style.background=nv?'var(--gold-subtle)':'transparent';};
+      rowBtn.onclick=function(){var nv=!pickedStudents[s.user_id];pickedStudents[s.user_id]=nv;rowBtn.setAttribute('data-sel',nv?'1':'0');box.innerHTML='';if(nv)box.append(h('span',{},['\u2713']));box.style.background=nv?'var(--gold)':'transparent';box.style.borderColor=nv?'var(--gold)':'var(--border)';rowBtn.style.borderColor=nv?'var(--gold)':'var(--border)';rowBtn.style.background=nv?'var(--gold-subtle)':'transparent';};
+      rowBtn.setAttribute('data-q',dfSearchKey(s));
+      if(pickedStudents[s.user_id])rowBtn.setAttribute('data-sel','1');
       studWrap.append(rowBtn);
     });
     refreshAssignList();
@@ -14311,6 +14368,25 @@ function renderScheduleBoard(){
   })();
 }
 
+// Search box for a student list. Rows carry data-q (name and email). Ticked rows stay visible.
+function dfStudentSearch(wraps){
+  var box=h('input',{cls:'input',type:'search',placeholder:'Search students by name or email',style:{width:'100%',marginBottom:'10px',boxSizing:'border-box'}});
+  var none=div({style:{fontSize:'12px',color:'var(--dim)',marginBottom:'10px',display:'none'}},['No student matches.']);
+  function apply(){
+    var v=box.value.trim().toLowerCase(),hits=0;
+    wraps.forEach(function(w){Array.prototype.forEach.call(w.querySelectorAll('[data-q]'),function(c){
+      if(c._shown===undefined)c._shown=c.style.display;
+      var hit=c.getAttribute('data-q').indexOf(v)!==-1;
+      if(hit)hits++;
+      c.style.display=hit||c.getAttribute('data-sel')==='1'?c._shown:'none';
+    });});
+    none.style.display=v&&!hits?'block':'none';
+  }
+  box.oninput=apply;
+  return {el:div({},[box,none]),apply:apply};
+}
+function dfSearchKey(s){return((s.full_name||'')+' '+(s.email||'')).toLowerCase();}
+
 function renderStudents(){
   subNav.style.display='flex';
   tBody.innerHTML='';applyS2Theme(false);
@@ -14320,9 +14396,9 @@ function renderStudents(){
   tBody.append(enrollRow);
   var attnHolder=div({},[]);tBody.append(attnHolder);dfRenderTutorClassAttention(attnHolder);
   var listWrap=div({},[]);
-  tBody.append(listWrap);
   var doneWrap=div({style:{marginTop:'24px'}},[]);
-  tBody.append(doneWrap);
+  var studentSearch=dfStudentSearch([listWrap,doneWrap]);
+  tBody.append(studentSearch.el,listWrap,doneWrap);
   (async function(){
     var done=await fetchEnrolled(true);
     if(!done.length)return;
@@ -14331,8 +14407,10 @@ function renderStudents(){
       var card=div({cls:'card',style:{marginBottom:'10px',display:'flex',justifyContent:'space-between',alignItems:'center',gap:'14px',flexWrap:'wrap',opacity:'0.85'}},[]);
       card.append(div({style:{flex:'1',minWidth:'200px'}},[h('div',{style:{fontSize:'14px',color:'var(--text)',fontWeight:'500'}},[s.full_name+(s.step===2?'  \u00b7  Step 2':'')]),h('div',{cls:'mono',style:{fontSize:'11px',color:'var(--muted)',marginTop:'2px'}},[s.email+' \u00b7 completed '+new Date(s.completed_at).toLocaleDateString()])]));
       card.append(div({style:{display:'flex',gap:'8px',flexWrap:'wrap'}},[btn('Open','btn-outline',function(){openStudent(s);},{style:{fontSize:'10px',padding:'6px 16px'}}),btn('Re-enroll for Step 2','btn-gold',function(){reenrollStep2(s.user_id,s.full_name,function(){renderStudents();});},{style:{fontSize:'10px',padding:'6px 14px'}})]));
+      card.setAttribute('data-q',dfSearchKey(s));
       doneWrap.append(card);
     });
+    studentSearch.apply();
   })();
   (async function(){
     listWrap.append(skelCard([['40%'],['70%']]));
@@ -14348,8 +14426,10 @@ function renderStudents(){
       btns.append(btn('Open','btn-outline',function(){openStudent(s);},{style:{fontSize:'10px',padding:'6px 16px'}}));
       card.append(btns);
       var apH=div({style:{flexBasis:'100%',width:'100%'}},[]);apHolders[s.user_id]=apH;card.append(apH);
+      card.setAttribute('data-q',dfSearchKey(s));
       listWrap.append(card);
     });
+    studentSearch.apply();
     dfWatchAssessProgress(apHolders);
   })();
 }
@@ -14427,7 +14507,8 @@ function openAssign(opts){
   function aSt(m,c){aStatus.textContent=m;aStatus.style.color=c||'var(--muted)';aStatus.style.display='block';}
 
   var testSel=h('select',{cls:'input',style:{width:'100%',marginBottom:'14px'}},[]);
-  var studWrap=div({style:{marginBottom:'14px'}},[]);
+  var studWrap=div({style:{marginBottom:'14px',maxHeight:'320px',overflowY:'auto'}},[]);
+  var studFind=dfStudentSearch([studWrap]);
   var pickedStudents={};
   var dueInput=h('input',{cls:'input',type:'date',style:{width:'220px',marginBottom:'8px'}});
   var dueTimeInput=h('input',{cls:'input',type:'time',style:{width:'220px',marginBottom:'14px'}});
@@ -14445,7 +14526,7 @@ function openAssign(opts){
   },{style:{fontSize:'12px',padding:'8px 16px'}});
 
   card.append(h('div',{cls:'mono',style:{fontSize:'10px',color:'var(--muted)',marginBottom:'6px',textTransform:'uppercase',letterSpacing:'1px'},html:'Test'}),testSel);
-  card.append(h('div',{cls:'mono',style:{fontSize:'10px',color:'var(--muted)',marginBottom:'6px',textTransform:'uppercase',letterSpacing:'1px'},html:'Students'}),studWrap);
+  card.append(h('div',{cls:'mono',style:{fontSize:'10px',color:'var(--muted)',marginBottom:'6px',textTransform:'uppercase',letterSpacing:'1px'},html:'Students'}),studFind.el,studWrap);
   card.append(h('div',{cls:'mono',style:{fontSize:'10px',color:'var(--muted)',marginBottom:'6px',textTransform:'uppercase',letterSpacing:'1px'},html:'Due date (optional)'}),dueInput);
   card.append(h('div',{cls:'mono',style:{fontSize:'10px',color:'var(--muted)',marginBottom:'6px',textTransform:'uppercase',letterSpacing:'1px'},html:'Due time (optional)'}),dueTimeInput);
   card.append(div({},[assignBtn]),aStatus);
@@ -14465,7 +14546,9 @@ function openAssign(opts){
       var box=div({style:{width:'18px',height:'18px',borderRadius:'4px',flexShrink:'0',border:'1.5px solid '+(on?'var(--gold)':'var(--border)'),background:on?'var(--gold)':'transparent',display:'flex',alignItems:'center',justifyContent:'center',color:'#0F0E0A',fontSize:'12px'}},[]);
       if(on)box.append(h('span',{},['\u2713']));
       rowBtn.append(box,h('span',{style:{fontSize:'13px',color:'var(--text)'}},[s.full_name+'  '+(s.email?'\u00b7 '+s.email:'')]));
-      if(!opts.studentId){rowBtn.onclick=function(){var nv=!pickedStudents[s.user_id];pickedStudents[s.user_id]=nv;box.innerHTML='';if(nv)box.append(h('span',{},['\u2713']));box.style.background=nv?'var(--gold)':'transparent';box.style.borderColor=nv?'var(--gold)':'var(--border)';rowBtn.style.borderColor=nv?'var(--gold)':'var(--border)';rowBtn.style.background=nv?'var(--gold-subtle)':'transparent';};}
+      if(!opts.studentId){rowBtn.onclick=function(){var nv=!pickedStudents[s.user_id];pickedStudents[s.user_id]=nv;rowBtn.setAttribute('data-sel',nv?'1':'0');box.innerHTML='';if(nv)box.append(h('span',{},['\u2713']));box.style.background=nv?'var(--gold)':'transparent';box.style.borderColor=nv?'var(--gold)':'var(--border)';rowBtn.style.borderColor=nv?'var(--gold)':'var(--border)';rowBtn.style.background=nv?'var(--gold-subtle)':'transparent';};}
+      rowBtn.setAttribute('data-q',dfSearchKey(s));
+      if(pickedStudents[s.user_id])rowBtn.setAttribute('data-sel','1');
       studWrap.append(rowBtn);
     });
   })();
