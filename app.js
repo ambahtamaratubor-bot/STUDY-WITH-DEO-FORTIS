@@ -920,6 +920,7 @@ function dfPushAssessProgress(p){
   else if(!_apTimer){_apTimer=setTimeout(function(){_apTimer=null;run();},5000-(now-_apLast));}
 }
 function dfClearAssessProgress(assessmentId){
+  if(typeof dfProctor!=='undefined'&&String(dfProctor.id)===String(assessmentId))dfProctorStop();
   _apClosed[assessmentId]=true;_apPending=null;
   if(_apTimer){clearTimeout(_apTimer);_apTimer=null;}
   var go=function(){try{var q=sb.from('tutoring_assessment_progress').delete().eq('student_id',S.user.id).eq('assessment_id',String(assessmentId));q.then(function(){},function(){});}catch(e){}};
@@ -954,9 +955,7 @@ async function dfAssessResumeState(assessment){
     }
     var hasLocal=false;
     try{hasLocal=!!(sessionStorage.getItem('assessment_exam_'+assessment.id)||sessionStorage.getItem('assessment_resume_'+assessment.id));}catch(e){}
-    if(d.state&&!hasLocal&&d.state.answers&&Object.keys(d.state.answers).length){
-      await sb.from('tutoring_assessment_progress').update({interrupted_state:d.state}).eq('student_id',S.user.id).eq('assessment_id',id);
-    }
+    if(d.state&&!hasLocal)return{dfBlocked:true};
   }catch(e){}
   return null;
 }
@@ -996,8 +995,7 @@ function dfAssessProgressBlock(r){
   var okMsg=function(){return h('span',{style:{fontSize:'11px',color:'var(--teal)'}},['\u2713 Resume approved. The student continues from where they stopped the next time they open this assessment.']);};
   if(r.resume_allowed){rrow.append(okMsg());}
   else if(r.st_cur!=null||r.int_cur!=null){
-    dfIsSuperAdmin().then(function(ok){
-      if(!ok)return;
+    Promise.resolve(true).then(function(){ // the database allows the tutor, their supervisor or a manager
       var b=btn('Let student resume where they stopped','btn-outline',async function(){
         b.disabled=true;
         var res=await sb.rpc('admin_allow_assessment_resume',{p_student_id:r.student_id,p_assessment_id:r.assessment_id});
@@ -1005,11 +1003,13 @@ function dfAssessProgressBlock(r){
         if(res.error||!d||!d.ok){b.disabled=false;dfToast('Could not approve the resume'+(res.error?': '+res.error.message:'.'));return;}
         rrow.innerHTML='';rrow.append(okMsg());
       },{style:{fontSize:'11px',padding:'6px 12px'}});
-      rrow.append(b);
+      rrow.append(dfNew2(b));
       if(r.int_cur!=null)rrow.append(h('span',{style:{fontSize:'11px',color:'var(--dim)',marginLeft:'8px'}},['An earlier unfinished attempt is saved; the furthest one is restored.']));
     });
   }
-  wrap.append(top,track,meta,rrow);
+  wrap.append(top,track,meta);
+  if(r.pro&&r.pro.leaves){wrap.append(h('div',{cls:'df-proctor-flag',style:{fontSize:'12px',color:'#ff6b6b',fontWeight:'700',marginTop:'8px'}},['\ud83d\udea9 Left the screen '+r.pro.leaves+(r.pro.leaves===1?' time':' times')+' \u00b7 '+Math.floor(r.pro.away_seconds/60)+' min '+(r.pro.away_seconds%60)+' sec away'+(r.pro.away?' \u00b7 away now':'')]));}
+  wrap.append(rrow);
   return wrap;
 }
 // Keeps `holder` filled with progress blocks for the given students; polls while the holder is on screen.
@@ -1019,7 +1019,8 @@ async function dfRefreshAssessProgress(holdersByStudent){
   try{
     var pr=await sb.from('tutoring_assessment_progress').select('student_id,assessment_id,assignment_id,assessment_title,answered_count,total_questions,current_index,block_idx,total_blocks,phase,started_at,updated_at,resume_allowed,st_cur:state->>current,int_cur:interrupted_state->>current').in('student_id',ids).order('updated_at',{ascending:false});
     if(pr.error)return;
-    var by={};(pr.data||[]).forEach(function(r){(by[r.student_id]=by[r.student_id]||[]).push(r);});
+    var ps=await sb.rpc('proctor_status',{p_students:ids});var pro=(ps&&!ps.error&&Array.isArray(ps.data))?ps.data:[];
+    var by={};(pr.data||[]).forEach(function(r){r.pro=pro.filter(function(x){return x.student_id===r.student_id&&String(x.assessment_id)===String(r.assessment_id);})[0];(by[r.student_id]=by[r.student_id]||[]).push(r);});
     ids.forEach(function(id){var el=holdersByStudent[id];el.innerHTML='';(by[id]||[]).forEach(function(r){el.append(dfAssessProgressBlock(r));});});
   }catch(e){}
 }
@@ -4688,6 +4689,7 @@ function enterFullscreen(){
   inner.style.padding='0';
 }
 function exitFullscreen(){
+  dfProctorStop();
   dfAssessUiSet(false);
   try{dfNbmeCleanup(true);}catch(e){}
   if(S2)S2.hideChrome(false);
@@ -5324,11 +5326,17 @@ async function startAssessment(a,assessment){
   var questions=q.data||[];
   if(!questions.length){content.append(emptyCard('This assessment has no questions yet','Check back once your tutor finishes uploading it.'));return;}
   var resumeState=await dfAssessResumeState(assessment);
+  if(resumeState&&resumeState.dfBlocked){content.innerHTML='';content.append(emptyCard('Assessment already in progress','Email your tutor to let you continue. Once they approve, open this assessment again and you will carry on where you stopped.'),btn('\u2190 Back','btn-outline',function(){renderTab();},{style:{marginTop:'12px'}}));return;}
+  var proctored=/^\s*block\s*[1-6](?!\d)/i.test(assessment.title||'');
+  if(proctored){
+    if(!(await dfProctorWarn())){renderTab();return;}
+  }
   var _ordSt=resumeState;
   if(!_ordSt){try{var _raw=sessionStorage.getItem((assessment.block_size?'assessment_exam_':'assessment_resume_')+assessment.id);if(_raw)_ordSt=JSON.parse(_raw);}catch(e){}}
   if(_ordSt&&_ordSt.order)questions=dfApplyOrder(questions,_ordSt.order);
   else if(assessment.shuffle_questions)questions=shuffleArray(questions);
   enterFullscreen();
+  if(proctored)dfProctorStart(assessment.id);
   if(assessment.block_size){runBlockedAssessment(a,assessment,questions,resumeState);}
   else{runAssessmentQuiz(a,assessment,questions,resumeState);}
 }
@@ -12201,6 +12209,7 @@ if(panelIsTutor)tabDefs.push(['weekly','Weekly update']);
 var panelCanStandin=panelIsSuperAdmin;
 if(!panelCanStandin){try{var _si=await sb.rpc('df_can_approve_standin');panelCanStandin=!!(_si&&_si.data===true);}catch(e){}}
 if(panelCanStandin)tabDefs.push(['standins','Stand-in approvals']);
+tabDefs.push(['support','Support']);
 tabDefs.forEach(([id,label])=>{
 const tb=h('button',{cls:'tab-btn'+(id===curTab?' active':''),html:label});
 tb.onclick=()=>{curTab=id;loadTab(id);};
@@ -12237,6 +12246,7 @@ tabDefs.forEach(([id,label])=>{
   badgeEl.textContent='0';
   if(hasBadge)badgeEls[id]=badgeEl;
   const row=div({style:{display:'flex',alignItems:'center',padding:'11px 16px',margin:'2px 8px',borderRadius:'4px',cursor:'pointer',borderLeft:'3px solid '+(isActive?'var(--gold)':'transparent'),color:isActive?'var(--gold)':'var(--muted)',background:isActive?'rgba(184,146,46,0.08)':'transparent',fontFamily:'Inter,sans-serif',fontSize:'13px',fontWeight:isActive?'600':'400',transition:'background 0.15s'}});
+  if(id==='support')dfNew2(labelEl);
   row.append(iconEl,labelEl,badgeEl);
   row.onmouseenter=()=>{if(sidebarRows[id].style.backgroundColor!=='rgba(184,146,46,0.08)')row.style.background='rgba(184,146,46,0.04)';};
   row.onmouseleave=()=>{if(sidebarRows[id].style.backgroundColor!=='rgba(184,146,46,0.08)')row.style.background='transparent';};
@@ -12834,7 +12844,7 @@ var stuNavBtn=h('button',{cls:'btn btn-outline',style:{padding:'8px 16px',fontSi
 var libNavBtn=h('button',{cls:'btn btn-outline',style:{padding:'8px 16px',fontSize:'12px'}},['Test Library']);
 var assNavBtn=h('button',{cls:'btn btn-outline',style:{padding:'8px 16px',fontSize:'12px'}},['Assessments']);
 var boardNavBtn=h('button',{cls:'btn btn-outline',style:{padding:'8px 16px',fontSize:'12px'}},['Schedule Board']);
-subNav.append(stuNavBtn,libNavBtn,assNavBtn,boardNavBtn);
+subNav.append(stuNavBtn,libNavBtn,assNavBtn,boardNavBtn,dfCoverButton(function(){dfFillCoverBoard(_coverBoard,panelIsSuperAdmin||panelTeamRole==='manager');}));
 var tBody=div({},[]);
 content.append(subNav,tBody);
 function paintSub(){
@@ -12967,7 +12977,7 @@ function renderLibrary(){
   tBody.innerHTML='';applyS2Theme(tStep===2);
   tBody.append(stepToggleEl(renderLibrary));
   tBody.append(btn('+ Create New Test','btn-gold',function(){renderCreateTest();},{style:{fontSize:'12px',padding:'8px 16px',marginBottom:'16px'}}));
-  tBody.append(btn('\u2728 Build a test','btn-outline',function(){renderBuildTest();},{style:{fontSize:'12px',padding:'8px 16px',marginBottom:'16px',marginLeft:'8px'}}));
+  tBody.append(dfNew2(btn('\u2728 Build a test','btn-outline',function(){renderBuildTest();},{style:{fontSize:'12px',padding:'8px 16px',marginBottom:'16px',marginLeft:'8px'}})));
 
   var FOLDER_ICON='<svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4.2l1.8 2H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>';
   var KEBAB_ICON='<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>';
@@ -14598,10 +14608,10 @@ function renderStudents(){
   subNav.style.display='flex';
   tBody.innerHTML='';applyS2Theme(false);
   var enrollRow=div({style:{display:'flex',gap:'8px',flexWrap:'wrap',marginBottom:'16px'}},[]);
-  if(panelIsSuperAdmin||panelTeamRole==='manager')enrollRow.append(btn('+ Enroll student','btn-gold',function(){openEnroll();},{style:{fontSize:'12px',padding:'8px 16px'}}));
+  if(panelIsSuperAdmin||panelTeamRole==='manager')enrollRow.append(dfNew2(btn('+ Enroll student','btn-gold',function(){openEnroll();},{style:{fontSize:'12px',padding:'8px 16px'}})));
   if(panelIsSuperAdmin)enrollRow.append(btn('\u2709 Email tutors','btn-outline',async function(){var ts=await dfFetchTutors();dfEmailModal({title:'Email tutors',pick:true,recipients:ts});},{style:{fontSize:'12px',padding:'8px 16px'}}));
   [].slice.call(enrollRow.children).forEach(function(b){if(b.textContent.indexOf('Email tutors')===0)dfPutNewOn(b);});
-  enrollRow.append(btn('Curriculum','btn-outline',dfCurriculum,{style:{fontSize:'12px',padding:'8px 16px'}}));
+  enrollRow.append(dfNew2(btn('Curriculum','btn-outline',dfCurriculum,{style:{fontSize:'12px',padding:'8px 16px'}})));
   tBody.append(enrollRow);
   var attnHolder=div({},[]);tBody.append(attnHolder);dfRenderTutorClassAttention(attnHolder);
   var listWrap=div({},[]);
@@ -16752,6 +16762,7 @@ if(tab==='supervisor'){
 }
 if(tab==='weekly'){await dfRenderWeeklyTab(content);return;}
 if(tab==='standins'){await dfRenderStandins(content);return;}
+if(tab==='support'){await dfRenderSupport(content);return;}
 if(tab==='meetings'){
 await dfFortisMeetings(content);
 return;
@@ -18347,14 +18358,14 @@ function dfSlotCover(o){
   var form=div({style:{display:'none'}},[]);
   if(!o.mayAct){
     if(covered)return box;
-    box.append(h('div',{style:{fontSize:'13px',color:'var(--text)',marginBottom:'8px'}},['Are you a stand-in tutor? Click Reschedule to stand in.']));
-    var standBtn=btn('Reschedule','btn-gold',function(){form.style.display=form.style.display==='none'?'block':'none';},{style:{width:'100%'}});
-    form.append(dfCoverForm('Stand in for this class',async function(topic,test){
-      var r=await sb.rpc('cover_stand_in',{p_slot:slot.id,p_topic:topic,p_test_assigned:test});
-      if(r.error)return r.error.message;
+    if(!req){box.append(dfSupNote('This is another tutor\u2019s class. You can take it only after they ask for cover.'));return box;}
+    var standBtn=btn('Stand in for this class','btn-gold',async function(){
+      standBtn.disabled=true;
+      var r=await sb.rpc('cover_stand_in',{p_slot:slot.id,p_topic:null,p_test_assigned:null});
+      if(r.error){standBtn.disabled=false;dfToast(r.error.message);return;}
       dfToast('You are now standing in for this class.');o.reload();
-    }));
-    box.append(standBtn,form);
+    },{style:{width:'100%'}});
+    box.append(dfSupNote('Cover asked: '+req.topic+' \u00b7 Test assigned: '+(req.test_assigned?'Yes':'No')),standBtn);
     return box;
   }
   if(req){
@@ -18368,13 +18379,6 @@ function dfSlotCover(o){
       dfSupNote(req.topic+' \u00b7 Test assigned: '+(req.test_assigned?'Yes':'No')),cancel]));
     return box;
   }
-  var ask=btn('Get someone to cover','btn-gold',function(){form.style.display=form.style.display==='none'?'block':'none';},{style:{width:'100%',minHeight:'48px',fontSize:'15px',fontWeight:'700'}});
-  form.append(dfCoverForm('Send request',async function(topic,test){
-    var r=await sb.rpc('cover_request',{p_slot:slot.id,p_topic:topic,p_test_assigned:test});
-    if(r.error)return r.error.message;
-    dfToast('Request sent to the tutors.');o.reload();
-  }));
-  box.append(ask,form);
   return box;
 }
 // Card at the top of the portal: requests to answer, your own requests, and (managers) everything waiting.
@@ -18420,7 +18424,7 @@ async function dfFillCoverBoard(holder,isManager){
     var card=dfSupCard(kids);card.style.borderColor=tone;
     return card;
   });
-  holder.replaceChildren(div({style:{padding:'20px 24px 0'}},[h('h3',{style:{fontSize:'17px',margin:'0 0 10px'}},['Class cover'])].concat(cards)));
+  holder.replaceChildren(div({style:{padding:'20px 24px 0'}},[dfNew2(h('h3',{style:{fontSize:'17px',margin:'0 0 10px'}},['Class cover']))].concat(cards)));
 }
 function dfRescheduleSlot(slot,newDate,newTime,keepWeekly,coverTutorId){
   return sb.from('tutoring_class_slots').update(dfReschedulePatch(slot,newDate,newTime,keepWeekly,coverTutorId)).eq('id',slot.id);
@@ -20856,7 +20860,7 @@ async function dfFillIntakeBoard(box){
   if(!d||(!d.manager&&!(d.items||[]).length))return;
   function again(){dfFillIntakeBoard(box);}
   var card=div({cls:'card',style:{margin:'16px 24px',padding:'16px',borderColor:'var(--gold)'}},[]);
-  var head=div({style:{display:'flex',justifyContent:'space-between',alignItems:'center',gap:'10px',flexWrap:'wrap'}},[h('div',{style:{fontWeight:'700',fontSize:'15px'}},['New students'])]);
+  var head=div({style:{display:'flex',justifyContent:'space-between',alignItems:'center',gap:'10px',flexWrap:'wrap'}},[dfNew2(h('div',{style:{fontWeight:'700',fontSize:'15px'}},['New students']))]);
   card.append(head);
   if(!d.items.length)card.append(h('div',{style:{fontSize:'12px',color:'var(--muted)',marginTop:'8px'}},['No new students waiting for a tutor.']));
   d.items.forEach(function(it){
@@ -21206,7 +21210,7 @@ async function dfFillSupervision(box){
   var d=r&&!r.error&&r.data;
   if(!d||!(d.plans.length||d.followups.length||d.behind.length))return;
   function again(){dfFillSupervision(box);}
-  var card=div({cls:'card',style:{margin:'16px 24px',padding:'16px',borderColor:'var(--gold)'}},[h('div',{style:{fontWeight:'700',fontSize:'15px'}},['Supervision'])]);
+  var card=div({cls:'card',style:{margin:'16px 24px',padding:'16px',borderColor:'var(--gold)'}},[dfNew2(h('div',{style:{fontWeight:'700',fontSize:'15px'}},['Supervision']))]);
   d.behind.forEach(function(b){
     var red=b.level==='red';
     card.append(div({style:{display:'flex',justifyContent:'space-between',alignItems:'center',gap:'10px',flexWrap:'wrap',padding:'10px 12px',marginTop:'10px',borderRadius:'8px',border:'1px solid '+(red?'#ff4444':'#f0a000'),background:red?'rgba(255,68,68,0.12)':'rgba(240,160,0,0.10)'}},[
@@ -21223,6 +21227,7 @@ async function dfFillSupervision(box){
 }
 // One thing a class owner has to answer (used on the portal and on the lock screen).
 function dfTrTaskItem(it,done){
+  if(it.kind==='recording')return dfRecItem(it,done);
   var row=div({style:{padding:'12px 0',borderTop:'1px solid var(--border)'}},[]);
   var err=div({style:{fontSize:'12px',color:'#ff4444',marginTop:'6px'}},[]);
   var when=it.class_date?dfTrClassText(it.class_date,it.class_time):'';
@@ -21281,12 +21286,255 @@ function dfTrTaskItem(it,done){
   row.append(err);
   return row;
 }
+// ───────────── Cover button, recording checks, proctoring, Support tab ─────────────
+const DF_NEW2_UNTIL=new Date('2027-02-01T00:00:00Z').getTime();
+function dfNew2(el){
+  if(Date.now()<DF_NEW2_UNTIL&&el){ensureNewBadgeStyles();el.append(h('span',{cls:'df-new2',style:{display:'inline-block',background:'var(--gold)',color:'#0F0E0A',fontFamily:'Inter,sans-serif',fontSize:'8px',fontWeight:'800',letterSpacing:'1px',padding:'2px 7px',borderRadius:'999px',marginLeft:'7px',verticalAlign:'middle',textTransform:'uppercase',animation:'dfNewGlow 1.6s ease-in-out infinite'}},['New']));}
+  return el;
+}
+function dfHowTo(text){return h('div',{style:{fontSize:'12px',color:'var(--muted)',lineHeight:'1.6',margin:'4px 0 10px',padding:'8px 10px',borderLeft:'3px solid var(--gold)',background:'var(--gold-subtle)'}},[text]);}
+
+function dfCoverButton(reload){
+  ensureJoinGlowStyles();
+  var b=btn('\ud83d\ude4b Get cover','btn-gold',function(){dfCoverMenu(false,reload);},{style:{padding:'8px 18px',fontSize:'12px',fontWeight:'700',borderRadius:'999px',animation:'dfJoinGlow 2s ease-in-out infinite'}});
+  b.classList.add('df-cover-btn');
+  return dfNew2(b);
+}
+async function dfCoverMenu(team,reload){
+  var list=div({},[dfSupNote('Loading your classes\u2026')]);
+  var m=dfTrModal('Who needs to cover?',[dfHowTo('Tick the classes you cannot take. Add the topic and say if a test is assigned, then send. Tutors are asked to accept.'),list]);
+  var res=await sb.rpc('cover_my_classes',{p_team:!!team});
+  list.replaceChildren();
+  if(res.error){list.append(dfSupNote('Could not load: '+res.error.message));return;}
+  var data=res.data||{},classes=data.classes||[];
+  if(data.can_override){
+    list.append(btn(team?'Show only my classes':'Ask for another tutor\u2019s class','btn-outline',function(){m.close();dfCoverMenu(!team,reload);},{style:{fontSize:'11px',padding:'6px 12px',marginBottom:'10px'}}));
+  }
+  if(!classes.length){list.append(dfSupNote(team?'No upcoming classes to show.':'You have no upcoming classes.'));return;}
+  var picks=[],msg=div({style:{fontSize:'12px',color:'#ff6b6b',margin:'8px 0'}},[]);
+  var send=btn('Send request','btn-gold',async function(){
+    var on=picks.filter(function(p){return p.box.checked;});
+    msg.textContent='';
+    if(!on.length){msg.textContent='Tick at least one class.';return;}
+    if(on.some(function(p){return p.topic.value.trim().length<2||!p.test.value;})){msg.textContent='Add the topic and the test answer for every ticked class.';return;}
+    send.disabled=true;var errs=[],sent=0;
+    for(var i=0;i<on.length;i++){
+      var p=on[i];
+      var r=await sb.rpc('cover_request',{p_slot:p.c.slot_id,p_topic:p.topic.value.trim(),p_test_assigned:p.test.value==='yes'});
+      if(r.error)errs.push(p.c.student+': '+r.error.message);
+      else{sent++;p.box.checked=false;p.box.disabled=true;p.more.style.display='none';}
+    }
+    send.disabled=false;
+    if(sent){dfToast(sent+(sent===1?' request':' requests')+' sent to the tutors.');if(reload)reload();}
+    if(errs.length){msg.textContent=errs.join(' \u00b7 ');}else m.close();
+  },{style:{width:'100%',minHeight:'44px',marginTop:'10px'}});
+  classes.forEach(function(c){
+    var box=h('input',{type:'checkbox',style:{width:'18px',height:'18px',flexShrink:'0'}});
+    box.disabled=!!c.asked;
+    var topic=h('input',{cls:'input',type:'text',placeholder:'Topic to be covered',style:{width:'100%',boxSizing:'border-box',marginBottom:'8px',color:'var(--text)'}});
+    var test=h('select',{cls:'input',style:{width:'100%',color:'var(--text)'}},[h('option',{value:''},['Is a test already assigned?']),h('option',{value:'yes'},['Yes, a test is assigned']),h('option',{value:'no'},['No test yet'])]);
+    var more=div({style:{display:'none',marginTop:'8px'}},[topic,test]);
+    box.onchange=function(){more.style.display=box.checked?'block':'none';};
+    list.append(div({style:{padding:'10px 0',borderTop:'1px solid var(--border)'}},[
+      h('label',{style:{display:'flex',gap:'10px',alignItems:'center',cursor:'pointer'}},[box,div({},[
+        h('div',{style:{fontWeight:'700',fontSize:'14px'}},[c.student]),
+        h('div',{style:{fontSize:'12px',color:'var(--dim)'}},[dfTrClassText(c.class_date,c.class_time)+(team?' \u00b7 '+c.tutor:'')+(c.asked?' \u00b7 cover already asked':'')])])]),more]));
+    picks.push({c:c,box:box,topic:topic,test:test,more:more});
+  });
+  list.append(msg,send);
+}
+
+// Supervisor: watch the first two classes of a new pairing
+function dfRecItem(it,done){
+  var v=it.r,row=div({style:{padding:'12px 0',borderTop:'1px solid var(--border)'}},[]);
+  var err=div({style:{fontSize:'12px',color:'#ff6b6b',marginTop:'6px'}},[]);
+  row.append(dfNew2(h('div',{style:{fontWeight:'700',fontSize:'14px'}},[(v.status==='no_recording'?'No recording: ':'Watch: ')+v.tutor+' with '+v.student])),
+    h('div',{style:{fontSize:'12px',color:'var(--dim)',marginBottom:'8px'}},['Class '+v.nth+' of 2 \u00b7 '+dfTrDate(v.class_date)]));
+  async function mark(len){
+    err.textContent='';
+    var r=await sb.rpc('recording_mark_watched',{p_id:v.id,p_length:len||null});
+    if(r.error){err.textContent=r.error.message;return;}
+    done();
+  }
+  if(v.status==='no_recording'){
+    row.append(dfSupNote('Check with the tutor why this class was not recorded on DeoMeet.'),dfSupBtn('Noted','btn-outline',function(){mark();}),err);
+    return row;
+  }
+  var total=v.watched_seconds||0,pending=0,len=null,lastT=null,lastW=null;
+  var status=h('div',{style:{fontSize:'12px',color:'var(--muted)',margin:'6px 0'}},[]);
+  var doneBtn=dfSupBtn('Watched','btn-gold',function(){flush().then(function(){mark(len);});});
+  function need(){return len&&len<600?Math.max(1,len-10):600;}
+  function paint(){
+    var s=Math.floor(total+pending),n=need();
+    doneBtn.disabled=s<n;doneBtn.style.opacity=s<n?'0.45':'1';
+    status.textContent=s<n?Math.floor(s/60)+' min '+(s%60)+' sec watched of '+Math.ceil(n/60)+' min':'Enough watched. Tap Watched.';
+  }
+  async function flush(){
+    var send=Math.min(30,Math.floor(pending));
+    if(send<1)return;
+    pending-=send;
+    var r=await sb.rpc('recording_watch',{p_id:v.id,p_seconds:send});
+    if(!r.error&&typeof r.data==='number')total=r.data;else pending+=send; // keep the time and try again
+    paint();
+  }
+  var player=div({},[]),note=dfSupNote('');
+  var watch=dfSupBtn('Play recording','btn-outline',async function(){
+    if(!v.rec){err.textContent='This recording is no longer available.';return;}
+    watch.disabled=true;
+    try{
+      var blob=await dfRecordingBlob(v.rec,function(t){note.textContent=t;});note.textContent='';
+      var vid=h('video',{controls:'controls',playsinline:'playsinline',src:URL.createObjectURL(blob),style:{width:'100%',marginTop:'8px',borderRadius:'6px'}},[]);
+      vid.onplaying=function(){lastT=vid.currentTime;lastW=Date.now();};
+      vid.onseeking=vid.onwaiting=function(){lastT=null;};
+      vid.onpause=function(){lastT=null;flush();};
+      vid.ontimeupdate=function(){
+        var now=Date.now();
+        if(lastT!==null&&!vid.paused){
+          var media=vid.currentTime-lastT,wall=(now-lastW)/1000;
+          if(media>0&&media<3)pending+=Math.min(media,wall); // skipping ahead or speeding up does not count
+        }
+        lastT=vid.currentTime;lastW=now;
+        if(isFinite(vid.duration)&&vid.duration>0)len=Math.round(vid.duration);
+        paint();if(pending>=15)flush();
+      };
+      vid.onended=function(){if(!isFinite(vid.duration)||!len)len=Math.round(vid.currentTime);paint();flush();};
+      player.replaceChildren(vid);
+    }catch(e){note.textContent='Could not load: '+(e.message||e);watch.disabled=false;}
+  });
+  row.append(dfHowTo('Play at least 10 minutes (or all of a shorter recording), then tap Watched. Skipping ahead does not count.'),
+    div({style:{display:'flex',gap:'8px',flexWrap:'wrap'}},[watch,doneBtn]),status,note,player,err);
+  paint();
+  return row;
+}
+async function dfRecordingTasks(){
+  try{
+    var r=await sb.rpc('recording_review_list');
+    if(r.error||!Array.isArray(r.data))return [];
+    return r.data.map(function(v){return{kind:'recording',locked:!!v.locked,r:v};});
+  }catch(e){return [];}
+}
+
+// Proctoring for block assessments
+var dfProctor={id:null,h:null};
+function dfProctorStop(){
+  if(!dfProctor.id)return;
+  var x=dfProctor.h;dfProctor.id=null;
+  document.removeEventListener('visibilitychange',x.vis);window.removeEventListener('blur',x.blur);window.removeEventListener('focus',x.focus);
+}
+function dfProctorStart(id){
+  dfProctorStop();
+  var away=false;
+  function set(v){if(!dfProctor.id||v===away)return;away=v;try{Promise.resolve(sb.rpc('proctor_ping',{p_assessment:dfProctor.id,p_away:v})).then(function(){},function(){});}catch(e){}}
+  var x={vis:function(){set(document.hidden);},blur:function(){setTimeout(function(){if(!document.hasFocus())set(true);},1200);},focus:function(){set(document.hidden);}};
+  dfProctor.id=id;dfProctor.h=x;
+  document.addEventListener('visibilitychange',x.vis);window.addEventListener('blur',x.blur);window.addEventListener('focus',x.focus);
+  try{Promise.resolve(sb.rpc('proctor_ping',{p_assessment:id,p_away:false})).then(function(){},function(){});}catch(e){} // closes a gap left by a reload
+}
+function dfProctorWarn(){
+  return new Promise(function(done){
+    var m=dfTrModal('Proctored test',[
+      h('div',{style:{fontSize:'15px',lineHeight:'1.7',marginBottom:'14px'}},['This is a proctored test. We are alerted every time you leave this screen.']),
+      btn('Start test','btn-gold',function(){m.el.remove();done(true);},{style:{width:'100%',minHeight:'44px'}}),
+      btn('Not now','btn-outline',function(){m.el.remove();done(false);},{style:{width:'100%',marginTop:'8px'}})]);
+    m.card.querySelector('button').onclick=function(){m.el.remove();done(false);};
+  });
+}
+
+// Support tab
+var dfGuideLoad=null;
+function dfGuide(){
+  if(window.DF_GUIDE)return Promise.resolve(window.DF_GUIDE);
+  if(!dfGuideLoad)dfGuideLoad=new Promise(function(ok,no){
+    var s=document.createElement('script');s.src='guide.js?v=1';
+    s.onload=function(){window.DF_GUIDE?ok(window.DF_GUIDE):no(new Error('empty'));};
+    s.onerror=function(){dfGuideLoad=null;no(new Error('missing'));};
+    document.head.appendChild(s);
+  });
+  return dfGuideLoad;
+}
+function dfGuideSection(s){
+  var kids=[h('div',{style:{fontWeight:'700',fontSize:'15px',marginBottom:'8px'}},[s.title])];
+  if(s.img)kids.push(h('img',{src:s.img,alt:s.title,loading:'lazy',style:{maxWidth:'100%',maxHeight:'520px',display:'block',margin:'0 auto 10px',border:'1px solid var(--gold)',borderRadius:'8px'}}));
+  if(s.items&&s.items.length)kids.push(h(s.img?'ol':'ul',{style:{paddingLeft:'20px',fontSize:'13px',lineHeight:'1.7',margin:'0'}},s.items.map(function(t){return h('li',{},[t]);})));
+  if(s.note)kids.push(dfHowTo(s.note));
+  return div({cls:'df-guide-sec',style:{background:'var(--card)',border:'1px solid var(--border)',borderRadius:'8px',padding:'14px',marginTop:'10px'}},kids);
+}
+async function dfSupportContacts(){
+  var box=div({},[dfSupNote('Loading\u2026')]);
+  dfTrModal('Contact support',[dfSupNote('Your managers. Tap one to email them.'),box]);
+  var r=await sb.rpc('support_contacts');
+  box.replaceChildren();
+  if(r.error||!r.data||!r.data.length){box.append(dfSupNote('Could not load the managers. Please try again.'));return;}
+  r.data.forEach(function(p){
+    box.append(h('a',{href:'mailto:'+p.email,style:{display:'block',padding:'11px 0',borderTop:'1px solid var(--border)',textDecoration:'none',color:'var(--text)'}},[
+      h('div',{style:{fontWeight:'700'}},[p.name||p.email]),h('div',{style:{fontSize:'12px',color:'var(--gold)'}},[p.email])]));
+  });
+}
+async function dfRenderSupport(box){
+  box.replaceChildren();
+  var wrap=div({style:{maxWidth:'720px'}},[]);box.append(wrap);
+  wrap.append(dfNew2(h('h2',{style:{fontFamily:"'Plus Jakarta Sans',sans-serif",fontSize:'22px',marginBottom:'4px'}},['Support'])),
+    dfSupNote('Ask a question, read the guide, open the training documents or contact a manager.'));
+  wrap.append(btn('\u2709 Contact support','btn-gold',dfSupportContacts,{style:{marginTop:'10px',minHeight:'44px'}}));
+
+  var q=h('input',{cls:'input',type:'text',placeholder:'e.g. How do I withdraw my pay?',style:{width:'100%',boxSizing:'border-box',color:'var(--text)',marginBottom:'8px'}});
+  var out=div({},[]);
+  var ask=btn('Ask','btn-gold',async function(){
+    var text=q.value.trim();if(text.length<3)return;
+    ask.disabled=true;out.replaceChildren(dfSupNote('Looking through the guide\u2026'));
+    try{
+      var guide=await dfGuide();
+      var res=await sb.functions.invoke('support-ai',{body:{question:text,guide:guide.map(function(g){return{id:g.id,text:g.part+' / '+g.title+': '+(g.items||[]).join(' ')+(g.note?' '+g.note:'')};})}});
+      var j=res&&res.data;
+      if(!j||j.error)throw new Error((j&&j.error)||'no answer');
+      out.replaceChildren(h('div',{cls:'df-ai-answer',style:{fontSize:'14px',lineHeight:'1.7',marginTop:'10px'}},[j.answer]));
+      (j.sections||[]).forEach(function(id){var s=guide.filter(function(g){return g.id===id;})[0];if(s)out.append(dfGuideSection(s));});
+    }catch(e){out.replaceChildren(dfSupNote('The assistant could not answer just now. Look in the guide below, or contact a manager.'));}
+    ask.disabled=false;
+  },{style:{padding:'9px 22px'}});
+  q.onkeydown=function(e){if(e.key==='Enter')ask.click();};
+  wrap.append(dfSupCard([dfNew2(h('div',{style:{fontWeight:'700',marginBottom:'8px'}},['\u2728 AI assistant'])),dfHowTo('Type your question in your own words. The assistant answers and shows you the matching part of the guide.'),q,ask,out]));
+
+  var gBox=div({},[dfSupNote('Loading the guide\u2026')]);
+  wrap.append(h('div',{style:{fontWeight:'700',fontSize:'16px',margin:'18px 0 4px'}},['How Deo Fortis works']),gBox);
+  dfGuide().then(function(guide){
+    gBox.replaceChildren(h('a',{href:'Deo-Fortis-Guide.pdf',target:'_blank',rel:'noopener',cls:'btn btn-outline',style:{display:'inline-block',fontSize:'12px',padding:'8px 14px',textDecoration:'none',marginBottom:'8px'}},['Download the PDF']));
+    var parts=[];guide.forEach(function(s){if(parts.indexOf(s.part)<0)parts.push(s.part);});
+    parts.forEach(function(p){
+      var body=div({style:{display:'none'}},[]),filled=false;
+      var head=btn(p+'  \u25be','btn-outline',function(){
+        if(!filled){filled=true;guide.filter(function(s){return s.part===p;}).forEach(function(s){body.append(dfGuideSection(s));});}
+        body.style.display=body.style.display==='none'?'block':'none';
+      },{style:{width:'100%',textAlign:'left',marginTop:'8px'}});
+      head.classList.add('df-guide-part');
+      gBox.append(head,body);
+    });
+  },function(){gBox.replaceChildren(dfSupNote('The guide file is not on the website yet.'));});
+
+  var tBox=div({},[dfSupNote('Loading\u2026')]);
+  wrap.append(h('div',{style:{fontWeight:'700',fontSize:'16px',margin:'18px 0 4px'}},['Training documents']),tBox);
+  var rs=await Promise.all([sb.from('training_sections').select('*').order('position',{ascending:true}),sb.from('training_resources').select('*').order('position',{ascending:true})]);
+  tBox.replaceChildren();
+  var secs=(rs[0]&&rs[0].data)||[],res=(rs[1]&&rs[1].data)||[];
+  if(!secs.length){tBox.append(dfSupNote('No training documents yet.'));return;}
+  secs.forEach(function(s){
+    var kids=[h('div',{style:{fontWeight:'700',fontSize:'14px'}},[s.title])];
+    if(s.description)kids.push(dfSupNote(s.description));
+    res.filter(function(r){return r.section_id===s.id;}).forEach(function(r){
+      var label=r.title||r.file_name||r.url||'Open';
+      if(r.file_path)kids.push(btn('\ud83d\udcc4 '+label,'btn-outline',function(){dfTrOpenFile(r.file_path);},{style:{fontSize:'12px',padding:'7px 12px',margin:'6px 6px 0 0'}}));
+      else if(/^https?:\/\//i.test(r.url||''))kids.push(h('a',{href:r.url,target:'_blank',rel:'noopener',style:{display:'block',marginTop:'6px',fontSize:'13px',color:'var(--gold)'}},[label]));
+    });
+    tBox.append(dfSupCard(kids));
+  });
+}
+
 async function dfTrTasks(){
   var out=[];
   for(var i=0,fns=['training_my_tasks','intake_my_tasks','plan_my_tasks'];i<fns.length;i++){
     try{var r=await sb.rpc(fns[i]);if(r&&!r.error&&Array.isArray(r.data))out=out.concat(r.data);}catch(e){}
   }
-  return out;
+  return out.concat(await dfRecordingTasks());
 }
 async function dfFillTrainTasks(box){
   var items=(await dfTrTasks()).filter(function(x){return ['plan','catchup','revision'].indexOf(x.kind)<0;}); // those show under Supervision
