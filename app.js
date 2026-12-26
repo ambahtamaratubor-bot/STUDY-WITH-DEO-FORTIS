@@ -20700,7 +20700,7 @@ function dfIntakeForm(done,opts){
   var step=dfInSelect([[1,'Step 1'],[2,'Step 2']],1);
   var pkg=dfInSelect([['','Choose\u2026']].concat(DF_PKG_TIERS.map(function(t){return [t.tier,t.label];})),'');
   var start=dfInField('date');start.min=dfYmd(new Date());
-  var months=dfInSelect([[6,'6 months'],[5,'5 months'],[4,'4 months'],[3,'3 months'],[2,'2 months'],[1,'1 month']],6);
+  var months=dfInField('number','How many months?');months.min='1';months.step='1';months.value='6';
   var days=dfInSelect([['','Choose\u2026'],[2,'2'],[3,'3'],[4,'4'],[5,'5'],[6,'6']],'');
   var note=h('textarea',{cls:'input',placeholder:'Anything else from the consultation (optional)',style:{width:'100%',minHeight:'60px',boxSizing:'border-box',color:'var(--text)'}});
   var times={},rows=div({},[]);
@@ -20719,7 +20719,7 @@ function dfIntakeForm(done,opts){
       h('div',{style:{width:'84px',fontSize:'13px',fontWeight:'600',paddingTop:'6px'}},[DF_TR_DAYS[d]]),chips]));
   });
   var rest=div({style:{display:'none'}},[
-    dfInLabel('Programme length'),months,
+    dfInLabel('Programme length (months)'),months,
     dfInLabel('Free times (AST)'),h('div',{style:{fontSize:'12px',color:'var(--muted)',marginBottom:'6px'}},['Add every time the student is free.']),rows,
     dfInLabel('Class days a week'),days,
     dfInLabel('Notes'),note]);
@@ -20732,7 +20732,7 @@ function dfIntakeForm(done,opts){
     var list=[];
     Object.keys(times).forEach(function(d){times[d].forEach(function(t){if(t.value)list.push({d:Number(d),t:t.value});});});
     if(opts){step.value=String(opts.step());pkg.value=String(opts.tier()||'');if(opts.person){name.value=opts.person.full_name||(opts.person.email||'').split('@')[0];email.value=opts.person.email||'';}}
-    var miss=!name.value.trim()?'Enter the student\u2019s name.':!email.value.trim()?'Enter the email.':!pkg.value?'Choose the package.':!start.value?'Choose the start date.':!list.length?'Add the student\u2019s free times.':!days.value?'Choose class days a week.':'';
+    var miss=!name.value.trim()?'Enter the student\u2019s name.':!email.value.trim()?'Enter the email.':!pkg.value?'Choose the package.':!start.value?'Choose the start date.':!(Number(months.value)>=1&&Number(months.value)%1===0)?'Enter how many months the programme lasts.':!list.length?'Add the student\u2019s free times.':!days.value?'Choose class days a week.':'';
     if(miss){err.textContent=miss;return;}
     go.disabled=true;go.textContent='Sending\u2026';
     var r=await sb.rpc('intake_create',{p:{full_name:name.value.trim(),email:email.value.trim(),phone:phone.value.trim(),step:Number(step.value),package_tier:Number(pkg.value),start_date:start.value,months:Number(months.value),days_per_week:Number(days.value),times:list,note:note.value}});
@@ -20884,6 +20884,50 @@ function dfPlanSplit(classDays,rest){
   }
   return cls.map(function(c,i){return{classDay:c,days:groups[i]};});
 }
+// Break a curriculum line into its separate topics (commas and semicolons outside brackets)
+var DF_KEEP_TOGETHER=['vitamins A, B1–B12, C, D, E & K','Microcytic, macrocytic and hemolytic anemias','Systemic, cutaneous and opportunistic fungi','Elbow, wrist & knee injuries','breast, penile, testicular & prostatic pathology'];
+function dfPlanItems(desc){
+  var t=String(desc);
+  DF_KEEP_TOGETHER.forEach(function(k){t=t.split(k).join(k.replace(/,/g,'\u0001'));});
+  var out=[],depth=0,cur='';
+  for(var i=0;i<t.length;i++){
+    var ch=t[i];
+    if(ch==='(')depth++;else if(ch===')')depth--;
+    if(!depth&&(ch===','||ch===';')){out.push(cur);cur='';}else cur+=ch;
+  }
+  out.push(cur);
+  return out.map(function(x){x=x.replace(/\u0001/g,',').trim();return x.charAt(0).toUpperCase()+x.slice(1);}).filter(Boolean);
+}
+// How big a subtopic is: its First Aid page count, or its number of topics when no pages are listed
+function dfPlanWeight(pages,items){
+  if(!pages)return items;
+  return String(pages).split(',').reduce(function(a,r){var p=r.trim().split(/[–-]/).map(Number);return a+((p[1]||p[0])-p[0]+1);},0);
+}
+// Fit the subtopics into the study days: several days each when there is time, combined when there is not
+function dfPlanSpread(topics,m){
+  var T=topics.length,days=[],i;
+  for(i=0;i<m;i++)days.push([]);
+  if(m<T){
+    topics.forEach(function(t,k){days[Math.floor(k*m/T)].push({t:t,items:t.items,part:1,of:1});});
+    return days;
+  }
+  var share=topics.map(function(){return 1;});
+  for(var left=m-T;left>0;left--){
+    var best=0;
+    for(i=1;i<T;i++)if(topics[i].weight/share[i]>topics[best].weight/share[best])best=i;
+    share[best]++;
+  }
+  var at=0;
+  topics.forEach(function(t,k){
+    var d=share[k],n=t.items.length,seen={};
+    for(var j=0;j<d;j++){
+      var from=Math.floor(j*n/d),to=Math.max(from+1,Math.floor((j+1)*n/d));
+      var items=t.items.slice(from,to).map(function(x,q){var key=from+q,again=seen[key];seen[key]=true;return again?x+' (continued)':x;});
+      days[at++].push({t:t,items:items,part:j+1,of:d});
+    }
+  });
+  return days;
+}
 // classDays / rest are 'Mon'..'Sun'; start / finish are yyyy-mm-dd
 function dfPlanBuild(block,classDays,rest,start,finish){
   function bad(m){return{error:m,weeks:[],perDay:0};}
@@ -20891,7 +20935,7 @@ function dfPlanBuild(block,classDays,rest,start,finish){
   if(!classDays.length)return bad('Choose the class days.');
   if(!(f>s))return bad('The finish date must be after the start date.');
   if(!DF_PDAYS.some(function(d){return classDays.indexOf(d)<0&&d!==rest;}))return bad('Leave one day without class for the assessment.');
-  var n=Math.min(200,Math.round((f-s)/864e5)+1),cal=[],i;
+  var n=Math.min(3660,Math.round((f-s)/864e5)+1),cal=[],i;
   for(i=0;i<n;i++){var ms=s+i*864e5,wd=dfPlanWd(ms);cal.push({i:i,wd:wd,date:dfPlanIso(ms),cls:classDays.indexOf(wd)>-1,rest:wd===rest});}
   var exam=null,review=null;
   for(i=n-1;i>=0;i--){var d=cal[i];if(d.cls)review=d;else if(!d.rest&&review){exam=d;break;}}
@@ -20901,11 +20945,13 @@ function dfPlanBuild(block,classDays,rest,start,finish){
   dfPlanSplit(classDays,rest).forEach(function(g){g.days.forEach(function(x){map[x]=g.classDay;});});
   var study=cal.slice(0,last+1).filter(function(x){return !x.rest;});
   study.forEach(function(x){var c=classes.filter(function(c){return c.i>=x.i&&c.wd===map[x.wd];})[0];x.to=c?c.i:last;x.rows=[];});
-  var topics=[];Object.keys(DF_CURRICULUM[block]).forEach(function(sub){DF_CURRICULUM[block][sub].forEach(function(t){topics.push({name:t[0],desc:t[1],pages:t[2]?'First Aid pp. '+t[2]:'First Aid: '+sub});});});
+  var topics=[];Object.keys(DF_CURRICULUM[block]).forEach(function(sub){DF_CURRICULUM[block][sub].forEach(function(t){var items=dfPlanItems(t[1]);topics.push({name:t[0],items:items,weight:dfPlanWeight(t[2],items.length),pages:t[2]?'First Aid pp. '+t[2]:'First Aid: '+sub});});});
   var T=topics.length,m=study.length;
   function row(day,name,desc,pages,dark){return{day:day,name:name,desc:desc,pages:pages||'',dark:!!dark};}
-  topics.forEach(function(t,k){var j=Math.floor(k*m/T);study[j].rows.push(row(study[j].wd,t.name,t.desc,t.pages));});
-  study.forEach(function(x){if(!x.rows.length)x.rows.push(row(x.wd,'Revision and questions','Revise what you have covered and practise questions.'));});
+  dfPlanSpread(topics,m).forEach(function(list,j){list.forEach(function(e){
+    var r=row(study[j].wd,e.t.name+(e.of>1?' \u00b7 Day '+e.part+' of '+e.of:''),e.items.join(', '),e.t.pages);
+    r.items=e.items;study[j].rows.push(r);
+  });});
   var weeks=[];function put(i,g){var w=Math.floor(i/7);(weeks[w]=weeks[w]||[]).push(g);}
   var test=0;
   classes.forEach(function(c){
@@ -20946,7 +20992,7 @@ function dfPlanSheet(block,student,weeks,rest){
         body.append(div({style:{display:'flex',background:r.dark?'#1b1712':DF_BLOCK_TINT[block],color:r.dark?'#fff':'#1d1a16',borderBottom:'1px solid #fff'}},[
           div({style:{width:'50px',flexShrink:'0',background:col,color:'#fff',display:'flex',alignItems:'center',justifyContent:'center',font:'700 13px Georgia,serif'}},[r.day]),
           div({style:{padding:'10px',fontSize:'12px',lineHeight:'1.5',minWidth:'0'}},[
-            h('b',{style:{font:'700 13px Georgia,serif',color:r.dark?'#c9a24a':col}},[r.name]),h('div',{},[r.desc]),
+            h('b',{style:{font:'700 13px Georgia,serif',color:r.dark?'#c9a24a':col}},[r.name]),r.items?h('div',{},r.items.map(function(x){return h('div',{},['\u2022 '+x]);})):h('div',{},[r.desc]),
             r.pages?h('div',{style:{font:'italic 700 11px Georgia,serif',color:col}},[r.pages]):null])]));
       });
       body.append(div({style:{display:'flex',justifyContent:'space-between',gap:'8px',alignItems:'center',flexWrap:'wrap',padding:'10px',borderBottom:'6px solid #efebe3',fontSize:'11px'}},[pill(g.title,'#2563c9'),pill(g.test,'#d63a3a')]));
@@ -21052,7 +21098,7 @@ async function dfPlanCreate(studentId,opts){
   function lab(t){return h('div',{cls:'mono',style:{fontSize:'10px',color:'var(--muted)',textTransform:'uppercase',letterSpacing:'1px',margin:'4px 0'}},[t]);}
   var nextBlock=opts.block||Math.min(6,((c.plans||[]).reduce(function(a,p){return Math.max(a,p.status==='returned'?p.block-1:p.block);},0))+1);
   var block=sel([1,2,3,4,5,6].map(function(b){return[b,'Block '+b+' \u00b7 '+DF_BLOCK_NAMES[b]];}),nextBlock);
-  var months=sel([6,5,4,3,2,1].map(function(x){return[x,x+(x>1?' months':' month')];}),c.months||6);
+  var months=h('input',{cls:'input',type:'number',min:'1',step:'1',inputMode:'numeric',placeholder:'How many months?',style:sty});months.value=String(c.months||6);
   var today=dfYmd(new Date());
   var start=h('input',{cls:'input',type:'date',style:sty});start.value=(c.start_date&&c.start_date>today)?c.start_date:today;
   var finish=h('input',{cls:'input',type:'date',style:sty});
@@ -21063,7 +21109,7 @@ async function dfPlanCreate(studentId,opts){
   var send=btn('Send to supervisor','btn-gold',submit,{style:{width:'100%',marginTop:'6px'}});
   function fullLen(){return DF_BLOCK_LEN[block.value];}
   function suggest(){
-    var d=Date.parse(start.value+'T00:00:00Z');if(!d)return;
+    var d=Date.parse(start.value+'T00:00:00Z');if(!d||!(Number(months.value)>=1))return;
     d+=(Math.max(1,Math.round(fullLen()*Number(months.value)/6))-1)*864e5;
     for(var i=0;i<7&&classDays.length&&classDays.indexOf(dfPlanWd(d))<0;i++)d+=864e5;
     finish.value=dfPlanIso(d);
@@ -21085,7 +21131,7 @@ async function dfPlanCreate(studentId,opts){
     err.textContent='';warn.textContent='';preview.replaceChildren();
     var need=Number(months.value)<=2?3:2;
     built=dfPlanBuild(block.value,classDays,rest||null,start.value,finish.value);
-    var problem=classDays.length<need?'A '+months.value+' month programme needs at least '+need+' class days a week.':built.error;
+    var problem=!(Number(months.value)>=1&&Number(months.value)%1===0)?'Enter how many months the programme lasts.':classDays.length<need?'A '+months.value+' month programme needs at least '+need+' class days a week.':built.error;
     send.disabled=!!problem;send.style.opacity=problem?'0.45':'';
     if(problem){warn.textContent=problem;return;}
     var len=Math.round((Date.parse(finish.value)-Date.parse(start.value))/864e5)+1;
@@ -21099,10 +21145,10 @@ async function dfPlanCreate(studentId,opts){
     if(x.error){err.textContent=x.error.message;send.disabled=false;return;}
     dfToast('Study plan sent to the supervisor.');m.close();if(opts.onSaved)opts.onSaved();
   }
-  block.onchange=function(){suggest();paint();};months.onchange=function(){suggest();paint();};start.onchange=function(){suggest();paint();};
+  block.onchange=function(){suggest();paint();};months.oninput=months.onchange=function(){suggest();paint();};start.onchange=function(){suggest();paint();};
   finish.onchange=paint;restSel.onchange=function(){rest=restSel.value;paint();};
   body.append(h('div',{style:{fontWeight:'700',marginBottom:'10px'}},[c.student]),
-    lab('Block'),block,lab('Programme length'),months,lab('Start date'),start,lab('Finish date'),finish,lab('Class days'),days,lab('Rest day (optional)'),restSel,warn,preview,send,err);
+    lab('Block'),block,lab('Programme length (months)'),months,lab('Start date'),start,lab('Finish date'),finish,lab('Class days'),days,lab('Rest day (optional)'),restSel,warn,preview,send,err);
   paintDays();suggest();paint();
 }
 // Student profile: the plans, and the lock until the first one exists
