@@ -212,6 +212,24 @@ function tidy(){
     col.prepend(back);
   }else if(!on&&back)back.remove();
 }
+// The on/off choice is kept on this device, so the switch works without waiting on the account update.
+function key(){return 'df_admin_home_'+(window.S||typeof S!=='undefined'?(S.user&&S.user.id):'');}
+window.dfAdminHomeIsDash=function(){
+  var v=null;try{v=localStorage.getItem(key());}catch(e){}
+  if(v)return v==='dashboard';
+  return !!(typeof S!=='undefined'&&S.user&&S.user.user_metadata&&S.user.user_metadata.admin_home==='dashboard');
+};
+document.addEventListener('click',function(e){
+  var sw=e.target.closest&&e.target.closest('.df-switch');
+  var row=sw&&sw.closest('.df-set-row');
+  var title=row&&row.querySelector('.df-set-t');
+  if(!title||title.textContent!=='Dashboard with icons')return;
+  e.preventDefault();e.stopPropagation();
+  try{localStorage.setItem(key(),window.dfAdminHomeIsDash()?'default':'dashboard');}
+  catch(err){alert('This browser is blocking saved settings.');return;}
+  var overlay=sw.closest('.modal-bg');if(overlay)overlay.remove();
+  showAdminPanel();
+},true);
 new MutationObserver(tidy).observe(document.body,{childList:true,subtree:true});
 tidy();
 })();
