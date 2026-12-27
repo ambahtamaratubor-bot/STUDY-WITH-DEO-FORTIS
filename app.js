@@ -12200,6 +12200,8 @@ if(panelCanStandin)tabDefs.push(['standins','Stand-in approvals']);
 if(panelIsTutor||panelIsSuperAdmin||panelTeamRole==='manager')tabDefs.push(['cover','Class Cover']);
 if(panelIsSup||panelCanStandin||panelTeamRole==='manager')tabDefs.push(['todo','To-do']);
 tabDefs.push(['support','Support']);
+var panelDash=dfAdminHomeIsDash();
+if(panelDash){tabDefs.unshift(['home','Dashboard']);curTab='home';}
 tabDefs.forEach(([id,label])=>{
 const tb=h('button',{cls:'tab-btn'+(id===curTab?' active':''),html:label});
 tb.onclick=()=>{curTab=id;loadTab(id);};
@@ -12221,7 +12223,7 @@ function setActiveTab(tabId){
   });
 }
 
-const tabIconMap={cover:ICONS.layers,todo:ICONS.target,settings:ICONS.target,users:ICONS.layers,recalls:ICONS.pencil,flashcards:ICONS.book,questions:ICONS.question,testimonials:ICONS.star,packages:ICONS.zap,bookings:ICONS.mail,meetings:ICONS.mail,supervisor:ICONS.layers,weekly:ICONS.pencil,standins:ICONS.chart,payouts:ICONS.chart,earnings:ICONS.chart,mgmtbonus:ICONS.target,feynman:ICONS.brain};
+const tabIconMap={home:ICONS.home,cover:ICONS.layers,todo:ICONS.target,settings:ICONS.target,users:ICONS.layers,recalls:ICONS.pencil,flashcards:ICONS.book,questions:ICONS.question,testimonials:ICONS.star,packages:ICONS.zap,bookings:ICONS.mail,meetings:ICONS.mail,supervisor:ICONS.layers,weekly:ICONS.pencil,standins:ICONS.chart,payouts:ICONS.chart,earnings:ICONS.chart,mgmtbonus:ICONS.target,feynman:ICONS.brain};
 
 // Build sidebar
 const sidebar=div({cls:'df-admin-sidebar',style:{width:'220px',flexShrink:'0',background:'var(--card)',borderRight:'1px solid var(--border)',minHeight:'calc(100vh - 57px)',overflowY:'auto',position:'sticky',top:'57px',paddingTop:'8px'}});
@@ -12282,12 +12284,14 @@ const _adminPa=dfPushAnnounceCard(true);
 const _btCard=(panelIsSuperAdmin||panelIsTutor)?dfBuildTestCard():null;
 const _intakeBoard=div({id:'df-intake-board'},[]);dfFillIntakeBoard(_intakeBoard);
 const _trainTasks=div({},[]);if(!panelIsSup)dfFillTrainTasks(_trainTasks); // supervisors find these on their To-do list
-adminLayout.append(sidebar,div({style:{flex:'1',overflowY:'auto'}},[tabs,_trainTasks,_intakeBoard,_adminPa?div({style:{padding:'20px 24px 0'}},[_adminPa]):null,_adminWn?div({style:{padding:'20px 24px 0'}},[_adminWn]):null,_btCard?div({style:{padding:'20px 24px 0'}},[_btCard]):null,(panelIsTutor?(function(){try{return div({style:{padding:'20px 24px 0'}},[dfTutorWrappedCard()]);}catch(_te){console.error('Tutor Wrapped card',_te);return null;}})():null),content]));
+const _mockCard=div({},[]);dfFillMockClasses(_mockCard);
+adminLayout.append(sidebar,div({style:{flex:'1',overflowY:'auto'}},[tabs,_mockCard,_trainTasks,_intakeBoard,_adminPa?div({style:{padding:'20px 24px 0'}},[_adminPa]):null,_adminWn?div({style:{padding:'20px 24px 0'}},[_adminWn]):null,_btCard?div({style:{padding:'20px 24px 0'}},[_btCard]):null,(panelIsTutor?(function(){try{return div({style:{padding:'20px 24px 0'}},[dfTutorWrappedCard()]);}catch(_te){console.error('Tutor Wrapped card',_te);return null;}})():null),content]));
 panelWait.remove();
 page.append(adminLayout);
 let currentFilter='pending';
 async function loadTab(tab){
 content.innerHTML='';content.append(skelCard([['40%'],['70%'],['50%']]),skelCard([['60%'],['80%'],['45%']]));
+if(tab==='home'){content.innerHTML='';dfRenderAdminHome(content,tabDefs,badgeEls,function(t){curTab=t;loadTab(t);setActiveTab(t);});return;}
 if(tab==='training'){content.innerHTML='';await dfRenderTrainingAdmin(content,{isSuper:panelIsSuperAdmin,isCoord:panelIsCoord});return;}
 async function fetchEnrolled(completed){
   var enq=sb.from('tutoring_students').select('*');
@@ -16764,7 +16768,7 @@ await showTeamTab();
 return;
 }
 }
-let defaultTab=tabDefs.find(([id])=>id==='settings')?'settings':tabDefs[0]?.[0]||'recalls';
+let defaultTab=panelDash?'home':(tabDefs.find(([id])=>id==='settings')?'settings':tabDefs[0]?.[0]||'recalls');
 // opened from the supervisor review banner
 if(window.DF_OPEN_TAB&&tabDefs.some(([id])=>id===window.DF_OPEN_TAB)){defaultTab=curTab=window.DF_OPEN_TAB;setActiveTab(curTab);}
 window.DF_OPEN_TAB=null;
@@ -17686,6 +17690,21 @@ function dfOpenSettings(opts){
     dfSettingsRow('Theme','Switch between dark and light mode.',div({cls:'df-seg'},[darkB,lightB]))
   ]);
   modal.append(appearance);
+
+  // Admin portal only: which page opens after logging in
+  if(document.querySelector('.df-admin-layout')){
+    var dashOn=dfAdminHomeIsDash();
+    var homeMsg=div({style:{fontSize:'12px',color:'#ff4444'}},[]);
+    var homeSw=dfSwitch(dashOn,async function(sw){
+      sw.disabled=true;homeMsg.textContent='';
+      var r=await sb.auth.updateUser({data:{admin_home:dashOn?'default':'dashboard'}});
+      if(r.error){sw.disabled=false;homeMsg.textContent='Could not save that change. Try again.';return;}
+      if(r.data&&r.data.user)S.user=r.data.user;
+      overlay.remove();showAdminPanel();
+    });
+    modal.append(div({style:{marginBottom:'26px'}},[h('div',{cls:'df-set-h'},['Home page']),
+      dfSettingsRow('Dashboard with icons','Open the admin portal on a dashboard instead of the usual first page.',homeSw),homeMsg]));
+  }
 
   // Notifications
   var notifBox=div({},[]);
@@ -20597,11 +20616,132 @@ function dfTrModal(title,kids){
   o.append(card);document.body.append(o);
   return {el:o,card:card,close:function(){o.remove();}};
 }
+// ── Admin home dashboard (optional, chosen in Settings) ────────────────────
+function dfAdminHomeIsDash(){return !!(S.user&&S.user.user_metadata&&S.user.user_metadata.admin_home==='dashboard');}
+function dfRenderAdminHome(content,tabDefs,badgeEls,open){
+  var icons={users:ICONS.layers,recalls:ICONS.pencil,flashcards:ICONS.book,questions:ICONS.question,testimonials:ICONS.star,packages:ICONS.zap,bookings:ICONS.mail,
+    payouts:ICONS.chart,earnings:ICONS.chart,mgmtbonus:ICONS.trophy,feynman:ICONS.brain,riddles:ICONS.puzzle,team:ICONS.message,meetings:ICONS.mic,tutoring:ICONS.bookOpen,
+    training:ICONS.lightbulb,supervisor:ICONS.target,weekly:ICONS.clock,standins:ICONS.check,cover:ICONS.layers,todo:ICONS.target,support:ICONS.message,settings:ICONS.file};
+  var first=S.profile&&S.profile.full_name?String(S.profile.full_name).split(' ')[0]:'';
+  content.append(h('h2',{style:{fontFamily:"'Plus Jakarta Sans',sans-serif",fontSize:'22px',margin:'0 0 16px'}},[first?'Welcome, '+first:'Dashboard']));
+  var grid=div({style:{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(120px,1fr))',gap:'12px'}},[]);
+  tabDefs.forEach(function(t){
+    var id=t[0];if(id==='home')return;
+    var badge=h('span',{style:{display:'none',position:'absolute',top:'8px',right:'8px',background:'var(--gold)',color:'#0F0E0A',fontSize:'10px',fontWeight:'700',padding:'2px 7px',borderRadius:'10px'}},[]);
+    var tile=h('button',{cls:'card',type:'button',style:{position:'relative',display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',gap:'10px',minHeight:'108px',padding:'16px 8px',margin:'0',cursor:'pointer',color:'var(--text)',fontFamily:'Inter,sans-serif',fontSize:'13px',fontWeight:'600'}},[
+      badge,h('span',{style:{color:'var(--gold)',transform:'scale(1.6)',display:'inline-block'},html:icons[id]||ICONS.file}),h('span',{},[String(t[1]).replace('\u2699 ','')])]);
+    tile.onclick=function(){open(id);};
+    var src=badgeEls[id];
+    if(src){
+      var sync=function(){badge.textContent=src.textContent;badge.style.display=src.style.display==='none'?'none':'inline-block';badge.style.background=src.style.background||'var(--gold)';};
+      sync();new MutationObserver(sync).observe(src,{attributes:true,childList:true,characterData:true,subtree:true});
+    }
+    grid.append(tile);
+  });
+  content.append(grid);
+}
+// ── Mock trial classes ─────────────────────────────────────────────────────
+async function dfTrMockAdmin(body){
+  var r=await sb.rpc('training_mock_admin');
+  body.replaceChildren();
+  if(r.error){body.append(h('p',{style:{color:'#ff4444',fontSize:'13px'}},['Could not load mock classes: '+r.error.message]));return;}
+  var d=r.data;
+  async function refresh(){await dfTrMockAdmin(body);}
+  var liveCard=div({cls:'card',style:{padding:'16px',marginBottom:'12px'}},[
+    h('div',{style:{fontWeight:'700',fontSize:'14px'}},[d.live?'On: new tutors see mock classes only':'Off: new tutors still see real classes']),
+    btn(d.live?'Turn off':'Use mock classes','btn-gold',async function(){
+      if(!d.live&&!confirm('New tutors will see only the mock slots listed below, with no names. Continue?'))return;
+      var x=await sb.rpc('training_mock_set_live',{p_live:!d.live});
+      if(x.error){alert(x.error.message);return;}
+      await refresh();
+    },{style:{marginTop:'10px',fontSize:'12px',padding:'8px 16px'}}),
+    btn('Preview mock student','btn-outline',function(){dfMockStudentOpen();},{style:{marginTop:'10px',marginLeft:'8px',fontSize:'12px',padding:'8px 16px'}})
+  ]);
+  var host=dfInSelect([['','Choose host\u2026']].concat(d.hosts.map(function(x){return [x.id,x.name];})),'');
+  var time=dfInField('time');
+  var mins=dfInSelect([[30,'30 minutes'],[60,'1 hour'],[90,'1 hour 30 minutes'],[120,'2 hours']],30);
+  var boxes=[1,2,3,4,5].map(function(n){return {n:n,el:h('input',{type:'checkbox'})};});
+  var dayRow=div({style:{display:'flex',gap:'14px',flexWrap:'wrap'}},boxes.map(function(b){return h('label',{style:{display:'flex',gap:'5px',alignItems:'center',fontSize:'13px',cursor:'pointer'}},[b.el,DF_TR_DAYS[b.n].slice(0,3)]);}));
+  var add=btn('Add mock slot','btn-gold',async function(){
+    var days=boxes.filter(function(b){return b.el.checked;}).map(function(b){return b.n;});
+    if(!host.value||!time.value||!days.length){alert('Choose the host, the day and the time.');return;}
+    add.disabled=true;
+    var x=await sb.rpc('training_mock_slot_add',{p_host:host.value,p_days:days,p_time:time.value,p_minutes:Number(mins.value)});
+    if(x.error){add.disabled=false;alert(x.error.message);return;}
+    dfToast('Mock slot added.');await refresh();
+  },{style:{marginTop:'12px',fontSize:'12px',padding:'9px 18px'}});
+  var addCard=div({cls:'card',style:{padding:'16px',marginBottom:'12px'}},[
+    h('div',{style:{fontWeight:'700',fontSize:'14px',marginBottom:'8px'}},['Add a mock slot']),
+    dfInLabel('Host (new tutors never see this)'),host,dfInLabel('Days'),dayRow,dfInLabel('Time (AST)'),time,dfInLabel('Length'),mins,add]);
+  body.append(liveCard,addCard);
+  if(!d.slots.length){body.append(dfTrMuted('No mock slots yet.'));return;}
+  var list=div({cls:'card',style:{padding:'8px 16px'}},[]);
+  d.slots.forEach(function(x){
+    list.append(div({style:{display:'flex',justifyContent:'space-between',alignItems:'center',gap:'10px',padding:'10px 0',borderBottom:'1px solid var(--border)'}},[
+      div({},[h('div',{style:{fontSize:'14px',fontWeight:'600'}},[DF_TR_DAYS[x.day]+' \u00b7 '+dfTimeAst(x.time)]),h('div',{style:{fontSize:'12px',color:'var(--muted)'}},[x.host+' \u00b7 '+x.minutes+' min'])]),
+      btn('Remove','btn-outline',async function(){
+        if(!confirm('Remove this mock slot?'))return;
+        var y=await sb.rpc('training_mock_slot_remove',{p_id:x.id});
+        if(y.error){alert(y.error.message);return;}
+        await refresh();
+      },{style:{padding:'6px 12px',fontSize:'11px'}})]));
+  });
+  body.append(list);
+}
+async function dfMockStudentOpen(){
+  var r=await sb.rpc('training_mock_view');
+  if(r.error||!r.data||!r.data.tests){alert('Could not open the mock student.');return;}
+  var holder=div({},[]);
+  var m=dfTrModal('Mock student',[holder]);m.card.style.maxWidth='720px';
+  function list(){
+    holder.replaceChildren(dfTrMuted('A practice profile for trial classes. Not a real student.',{color:'var(--muted)'}));
+    r.data.tests.forEach(function(t){
+      holder.append(div({style:{display:'flex',justifyContent:'space-between',alignItems:'center',gap:'10px',padding:'12px 0',borderTop:'1px solid var(--border)'}},[
+        div({},[h('div',{style:{fontSize:'14px',fontWeight:'600'}},[t.title]),h('div',{style:{fontSize:'12px',color:'#ff4444'}},[t.score+'/'+t.total+' ('+Math.round(100*t.score/t.total)+'%)'])]),
+        btn('Review','btn-gold',function(){review(t);},{style:{padding:'8px 16px',fontSize:'11px'}})]));
+    });
+  }
+  function review(t){
+    holder.replaceChildren(btn('\u2190 All tests','btn-outline',list,{style:{padding:'6px 12px',fontSize:'11px',marginBottom:'12px'}}),
+      h('div',{style:{fontWeight:'700',marginBottom:'8px'}},[t.title+' \u00b7 '+t.score+'/'+t.total]));
+    t.questions.forEach(function(q,i){
+      var right=String(q.correct_answer).trim().toUpperCase();
+      var box=div({style:{padding:'14px 0',borderTop:'1px solid var(--border)'}},[h('div',{style:{fontSize:'13px',lineHeight:'1.6',whiteSpace:'pre-wrap'}},[(i+1)+'. '+q.question])]);
+      (Array.isArray(q.media)?q.media:[]).forEach(function(md){
+        var u=dfTrSafeUrl(md&&md.url);if(!u)return;
+        if(md.type==='image')box.append(h('img',{src:u,alt:'Question figure',style:{maxWidth:'100%',marginTop:'8px'}}));
+        else box.append(h('a',{href:u,target:'_blank',rel:'noopener noreferrer',style:{display:'block',marginTop:'8px',color:'var(--teal)'}},['Open attachment']));
+      });
+      'ABCDEFGHIJKLMNOPQ'.split('').forEach(function(L){
+        var txt=q['option_'+L.toLowerCase()];if(!txt)return;
+        var isRight=L===right,isPick=L===q.chosen;
+        box.append(div({style:{fontSize:'13px',padding:'6px 10px',marginTop:'4px',borderRadius:'4px',border:'1px solid '+(isRight?'var(--teal)':isPick?'#ff4444':'var(--border)')}},[
+          L+'. '+txt+(isPick?'  \u2022 student\u2019s answer':'')+(isRight?'  \u2713':'')]));
+      });
+      if(q.explanation)box.append(h('div',{style:{fontSize:'12px',color:'var(--muted)',marginTop:'8px',whiteSpace:'pre-wrap'}},[q.explanation]));
+      holder.append(box);
+    });
+    m.card.scrollTop=0;
+  }
+  list();
+}
+// The host's approved mock classes: join link and the mock student.
+async function dfFillMockClasses(box){
+  var r=await sb.rpc('training_mock_view');
+  if(r.error||!r.data||!(r.data.classes||[]).length)return;
+  r.data.classes.forEach(function(c){
+    box.append(div({style:{padding:'20px 24px 0'}},[div({cls:'card',style:{border:'1px solid var(--gold)',margin:'0'}},[
+      h('div',{style:{fontWeight:'700',fontSize:'14px'}},['Mock class with '+c.tutor]),
+      h('div',{style:{fontSize:'12px',color:'var(--muted)'}},[dfTrClassText(c.class_date,c.class_time)+(c.topic?' \u00b7 '+c.topic:'')]),
+      dfFortisJoin(c.id,'team'),
+      btn('Open mock student','btn-outline',function(){dfMockStudentOpen();},{style:{marginTop:'8px',padding:'8px 16px',fontSize:'12px'}})])]));
+  });
+}
 function dfTrClassText(d,t){return dfTrDate(d)+' \u00b7 '+dfTimeAst(t);}
 function dfTrialReady(st,o){
   var tom=new Date();tom.setDate(tom.getDate()+1);
   var when=String(o.class_date).slice(0,10)===dfYmd(tom)?'tomorrow':'on '+dfTrDate(o.class_date);
-  return 'Hello '+dfTrFirstName(o.host)+', I want to take your trial class '+when+' at '+dfTimeAst(o.class_time)+'. What is the topic?\n\n'+(st.my_name||'');
+  return (st.mock?'Hello, I want to take the mock class ':'Hello '+dfTrFirstName(o.host)+', I want to take your trial class ')+when+' at '+dfTimeAst(o.class_time)+'. What is the topic?\n\n'+(st.my_name||'');
 }
 function dfTrialAsk(st,o,done){
   var ta=h('textarea',{cls:'input',style:{width:'100%',minHeight:'130px',boxSizing:'border-box',resize:'vertical',color:'var(--text)'}});
@@ -20612,19 +20752,19 @@ function dfTrialAsk(st,o,done){
     go.disabled=true;go.textContent='Sending\u2026';err.textContent='';
     var r=await sb.rpc('training_trial_request',{p_slot:o.slot_id,p_message:ta.value});
     if(r.error){err.textContent=r.error.message;go.disabled=false;go.textContent='Send email';return;}
-    m.close();dfToast('Sent to '+o.host+'.');done();
+    m.close();dfToast(st.mock?'Request sent.':'Sent to '+o.host+'.');done();
   },{style:{width:'100%',marginTop:'10px'}});
-  m=dfTrModal('Email '+o.host,[dfTrMuted('Trial class: '+dfTrClassText(o.class_date,o.class_time),{color:'var(--muted)'}),ta,err,go]);
+  m=dfTrModal(st.mock?'Request this mock class':'Email '+o.host,[dfTrMuted('Trial class: '+dfTrClassText(o.class_date,o.class_time),{color:'var(--muted)'}),ta,err,go]);
 }
 function dfTrialNone(st){
-  var list=st.managers||[];
+  var list=st.mock?[{name:'Deo Fortis',email:'deofortistutors@gmail.com'}]:(st.managers||[]);
   var body=encodeURIComponent('Hello, none of the available classes works for my trial class. Can we arrange one?\n\n'+(st.my_name||''));
   var rows=list.map(function(p){
     return div({style:{display:'flex',justifyContent:'space-between',alignItems:'center',gap:'10px',padding:'10px 0',borderTop:'1px solid var(--border)'}},[
       div({style:{minWidth:'0'}},[h('div',{style:{fontSize:'14px',fontWeight:'600'}},[p.name]),h('div',{style:{fontSize:'11px',color:'var(--muted)',wordBreak:'break-all'}},[p.email])]),
       h('a',{href:'mailto:'+p.email+'?subject='+encodeURIComponent('Trial class')+'&body='+body,cls:'btn btn-gold',style:{textDecoration:'none',padding:'8px 14px',fontSize:'11px',flexShrink:'0'}},['Email'])]);
   });
-  dfTrModal('Email a manager',[dfTrMuted('No trial class is open for you right now. Email any of the managers to arrange one.',{color:'var(--muted)'})].concat(rows));
+  dfTrModal(st.mock?'Email Deo Fortis':'Email a manager',[dfTrMuted(st.mock?'No mock class is open for you right now. Email us to arrange one.':'No trial class is open for you right now. Email any of the managers to arrange one.',{color:'var(--muted)'})].concat(rows));
 }
 function dfTrialChoose(st,done){
   var list=st.options||[];
@@ -20661,25 +20801,26 @@ async function dfTrialCard(box,autoOpen){
   var line=function(t){wrap.append(h('div',{},[t]));};
   if(!open){
     title.textContent=c&&c.status==='failed'?'Book another trial class':'Next step: choose your trial class';
-    if(c&&c.status==='rejected')line(c.host+' could not take you: '+(c.reason||''));
-    if(c&&c.status==='expired')line(c.host+' did not answer in time.');
+    if(c&&c.status==='rejected')line((c.mock?'Your request was not accepted: ':c.host+' could not take you: ')+(c.reason||''));
+    if(c&&c.status==='expired')line(c.mock?'Your request was not answered in time.':c.host+' did not answer in time.');
     if(c&&c.status==='failed')line('Not passed yet.'+(c.reason?' Feedback: '+c.reason:''));
     if(st.note)line(st.note);
     wrap.append(btn('Choose a trial class','btn-gold',function(){dfTrialChoose(st,again);},{style:{marginTop:'8px',padding:'9px 18px',fontSize:'12px'}}));
   }else if(c.status==='pending'){
-    title.textContent='Waiting for '+c.host+' to reply';
+    title.textContent=c.mock?'Waiting for a reply':'Waiting for '+c.host+' to reply';
     line('Trial class: '+dfTrClassText(c.class_date,c.class_time));
   }else{
     title.textContent='Trial class approved';
     line(c.host+' \u00b7 '+dfTrClassText(c.class_date,c.class_time));
     line('Topic: '+(c.topic||''));
-    if(dfDeoMeetLive())wrap.append(dfFortisJoin(c.student_id,'team'));
+    if(c.mock||dfDeoMeetLive())wrap.append(dfFortisJoin(c.student_id,'team'));
     else{
       var u=dfTrSafeUrl(c.link1)||dfTrSafeUrl(c.link2);
       if(u)wrap.append(h('a',{href:u,target:'_blank',rel:'noopener noreferrer',cls:'btn btn-gold',style:{display:'inline-block',textDecoration:'none',marginTop:'8px',padding:'9px 18px',fontSize:'12px'}},['Join the class']));
     }
-    line(c.host+' will tell us if you passed after the class.');
+    line((c.mock?'The class tutor':c.host)+' will tell us if you passed after the class.');
   }
+  if(st.mock||(c&&c.mock&&c.status==='approved'))wrap.append(div({},[btn('Open mock student','btn-outline',function(){dfMockStudentOpen();},{style:{marginTop:'8px',padding:'9px 18px',fontSize:'12px'}})]));
   box.replaceChildren(wrap);
   if(autoOpen&&!open&&!document.querySelector('.df-tr-modal')&&!(dfTutorLock.overlay&&dfTutorLock.overlay.style.display==='flex'))dfTrialChoose(st,again);
 }
@@ -21833,12 +21974,13 @@ async function dfRenderTrainingAdmin(container,opts){
   var body=div({});
   container.append(nav,body);
   var defs=[['roster','Tutors in training']];
-  if(opts.isSuper)defs.push(['content','Content'],['quiz','Quiz'],['access','Access']);
+  if(opts.isSuper)defs.push(['mock','Mock classes'],['content','Content'],['quiz','Quiz'],['access','Access']);
   var cur='roster',buttons={};
   function paint(){defs.forEach(function(d){var on=cur===d[0];buttons[d[0]].style.background=on?'var(--gold)':'transparent';buttons[d[0]].style.color=on?'var(--bg)':'var(--text)';});}
   async function load(){
     body.replaceChildren();
     if(cur==='roster')await dfTrRoster(body,opts);
+    else if(cur==='mock')await dfTrMockAdmin(body);
     else if(cur==='content')await dfTrContentAdmin(body);
     else if(cur==='quiz')await dfTrQuizAdmin(body);
     else if(cur==='access')await dfTrAccessAdmin(body);
