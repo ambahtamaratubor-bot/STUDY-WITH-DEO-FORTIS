@@ -194,6 +194,10 @@ function tidy(){
   var layout=document.querySelector('.df-admin-layout');
   var on=!!layout&&typeof dfAdminHomeIsDash==='function'&&dfAdminHomeIsDash();
   if(document.body.classList.contains('dfd-on')!==on)document.body.classList.toggle('dfd-on',on);
+  // The mock student's review window carries the pseudonym.
+  document.querySelectorAll('.df-tr-modal .card>div:first-child>div:first-child').forEach(function(h){
+    if(h.textContent==='Mock student')h.textContent='Alex Morgan (Mock)';
+  });
   if(!layout)return;
   css();
   document.querySelectorAll('button').forEach(function(b){
