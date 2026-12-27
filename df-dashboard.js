@@ -207,7 +207,9 @@ function tidy(){
     back=el('button','dfd-back','\u2190 Dashboard');back.type='button';
     back.onclick=function(){
       var rows=layout.querySelectorAll('.df-admin-sidebar>div');
-      for(var i=0;i<rows.length;i++)if(rows[i].textContent.indexOf('Dashboard')===0){rows[i].click();return;}
+      // The icon can put blank space before the label, so match anywhere in the row.
+      for(var i=0;i<rows.length;i++)if(rows[i].textContent.indexOf('Dashboard')!==-1){rows[i].click();window.scrollTo(0,0);return;}
+      showAdminPanel();
     };
     col.prepend(back);
   }else if(!on&&back)back.remove();
