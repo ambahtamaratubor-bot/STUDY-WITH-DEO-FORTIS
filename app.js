@@ -15278,6 +15278,7 @@ function openStudent(s){
       var coverReqs={};
       try{var cl=await sb.rpc('cover_list');((cl&&cl.data)||[]).forEach(function(r){if(r.status==='open')coverReqs[r.slot_id]=r;});}catch(e){}
       classWrap.innerHTML='';
+      if(canAssign)classWrap.append(btn('Move days to another tutor','btn-outline',function(){dfMoveDaysModal(s,slots,tutorOpts,slotNames,loadClassSlots);},{style:{fontSize:'11px',padding:'8px 14px',marginBottom:'10px'}}));
       slots.forEach(function(slot){
         var row=div({cls:'card',style:{padding:'12px',marginBottom:'8px'}},[]);
         // Only the class's tutor, its stand-in, or a manager can act on it.
@@ -15295,6 +15296,7 @@ function openStudent(s){
         var markDoneBtn=btn('Mark Class Done','btn-teal',async function(){
           if(!confirm('Mark the '+DOW_NAMES[new Date(slot.next_class_date+'T00:00:00').getDay()]+' class ('+new Date(slot.next_class_date+'T00:00:00').toLocaleDateString()+') as done? This logs 2 hours of attendance and rolls the slot to next week.'))return;
           markDoneBtn.disabled=true;
+          if(!(await dfHandoverGate(slot))){markDoneBtn.disabled=false;return;}
           var att=await sb.from('tutoring_class_attendance').insert({slot_id:slot.id,student_id:s.user_id,tutor_id:dfEffTutor(slot),class_date:slot.next_class_date,duration_hours:2,status:'attended',marked_by:S.user.id});
           if(att.error){alert('Failed: '+att.error.message);markDoneBtn.disabled=false;return;}
           var curProf=await sb.from('profiles').select('total_study_minutes').eq('id',s.user_id).maybeSingle();
@@ -15426,6 +15428,7 @@ function openStudent(s){
         }
         var doneBtn=btn('Attended','btn-teal',async function(){
           doneBtn.disabled=true;
+          if(!(await dfHandoverGate(slot))){doneBtn.disabled=false;return;}
           var att=await sb.from('tutoring_class_attendance').insert({slot_id:slot.id,student_id:s.user_id,tutor_id:dfEffTutor(slot),class_date:slot.next_class_date,duration_hours:2,status:'attended',marked_by:S.user.id});
           if(att.error){alert('Failed: '+att.error.message);doneBtn.disabled=false;return;}
           var curProf=await sb.from('profiles').select('total_study_minutes').eq('id',s.user_id).maybeSingle();
@@ -18419,6 +18422,7 @@ async function dfMarkClassNow(slotId,classDate,status,extra){
     var row={slot_id:slot.id,student_id:slot.student_id,tutor_id:dfEffTutor(slot),class_date:slot.next_class_date,duration_hours:status==='attended'?2:0,status:status,marked_by:S.user.id};
     if(extra.note)row.note=extra.note;
     if(status==='rescheduled'){row.rescheduled_to_date=extra.newDate;if(extra.newTime)row.rescheduled_to_time=extra.newTime;}
+    if(status==='attended'&&!(await dfHandoverGate(slot)))return;
     var att=await sb.from('tutoring_class_attendance').insert(row);
     if(att.error)throw new Error('Could not save: '+att.error.message);
     if(status==='attended'){
@@ -20937,19 +20941,35 @@ function dfIntakeClaim(it,done){
 function dfIntakeDecide(c,studentName,done){
   var err=div({style:{fontSize:'12px',color:'#ff4444',marginTop:'6px'}},[]);
   var why=h('input',{cls:'input',type:'text',maxLength:500,placeholder:'Reason',style:{width:'100%',boxSizing:'border-box',color:'var(--text)',marginBottom:'8px',display:'none'}});
-  async function send(ok){
+  async function send(ok,days){
     a.disabled=b.disabled=true;err.textContent='';
-    var r=await sb.rpc('intake_decide',{p_claim:c.id,p_approve:ok,p_reason:why.value});
+    var r=await sb.rpc('intake_decide',{p_claim:c.id,p_approve:ok,p_reason:why.value,p_days:days||null});
     if(r.error){err.textContent=r.error.message;a.disabled=b.disabled=false;return;}
     dfToast(r.data==='waiting_account'?'Approved. '+studentName+' has been emailed to create an account.':'Saved.');done();
   }
   var small={fontSize:'11px',padding:'8px 16px'};
-  var a=btn('Approve','btn-teal',function(){send(true);},{style:small});
+  var daysBox=div({},[]);
+  var a=btn('Approve','btn-teal',function(){
+    var picks=(c.picks||[]).slice().sort(function(x,y){return ((x.d+6)%7)-((y.d+6)%7);});
+    if(!picks.length){send(true);return;}
+    var ticked={};a.style.display='none';
+    var ok=btn('Approve ticked days','btn-teal',function(){
+      var days=Object.keys(ticked).filter(function(k){return ticked[k];}).map(Number);
+      if(!days.length){err.textContent='Tick at least one day.';return;}
+      send(true,days);
+    },{style:small});
+    daysBox.replaceChildren(h('div',{style:{fontSize:'13px',fontWeight:'700',marginTop:'6px'}},['Tick the days you approve']));
+    picks.forEach(function(p){
+      var box=h('input',{type:'checkbox'});box.onchange=function(){ticked[p.d]=box.checked;err.textContent='';};
+      daysBox.append(h('label',{style:{display:'flex',gap:'10px',alignItems:'center',padding:'7px 0',fontSize:'13px',cursor:'pointer'}},[box,h('span',{},[DF_TR_DAYS[p.d]+' \u00b7 '+dfTimeAst(p.t)])]));
+    });
+    daysBox.append(h('div',{style:{fontSize:'11px',color:'var(--muted)',marginBottom:'8px'}},['Days you leave unticked stay open for other tutors.']),ok);
+  },{style:small});
   var b=btn('Reject','btn-outline',function(){
     if(why.style.display==='none'){why.style.display='block';why.focus();b.textContent='Send rejection';return;}
     if(why.value.trim().length<3){err.textContent='Give a reason.';return;}
     send(false);},{style:small});
-  return div({},[why,div({style:{display:'flex',gap:'8px',flexWrap:'wrap'}},[a,b]),err]);
+  return div({},[daysBox,why,div({style:{display:'flex',gap:'8px',flexWrap:'wrap'}},[a,b]),err]);
 }
 async function dfFillIntakeBoard(box){
   var r=null;
@@ -21384,7 +21404,7 @@ function dfTrTaskItem(it,done){
   }
   if(it.kind==='intake'){
     row.append(h('div',{style:{fontSize:'14px',fontWeight:'700',color:'var(--text)'}},[it.tutor+' wants to tutor '+it.student]),
-      h('div',{style:{fontSize:'12px',color:'var(--muted)',margin:'2px 0 8px'}},[dfInPicks(it.picks)]),dfIntakeDecide({id:it.id},it.student,done));
+      h('div',{style:{fontSize:'12px',color:'var(--muted)',margin:'2px 0 8px'}},[dfInPicks(it.picks)]),dfIntakeDecide({id:it.id,picks:it.picks},it.student,done));
     return row;
   }
   if(it.kind==='plan'){
@@ -21629,7 +21649,7 @@ function dfMgrSection(m,again,o){
   if(m.standins.length){head('Stand-in approvals ('+m.standins.length+')');m.standins.forEach(function(r){add(dfMgrStandinCard(r,again));});}
   if(m.claims.length){head('New student requests ('+m.claims.length+')');m.claims.forEach(function(c){
     add(dfSupCard([h('div',{style:{fontWeight:'700',fontSize:'15px',marginBottom:'4px'}},[c.tutor+' wants to tutor '+c.student]),
-      dfSupNote(dfInPicks(c.picks)),dfIntakeDecide({id:c.id},c.student,again)]));
+      dfSupNote(dfInPicks(c.picks)),dfIntakeDecide({id:c.id,picks:c.picks},c.student,again)]));
   });}
   if(m.open.length){head('Classes still needing a stand-in ('+m.open.length+')');m.open.forEach(function(r){
     var card=dfSupCard([h('div',{style:{fontWeight:'700',fontSize:'15px',marginBottom:'4px'}},[r.topic]),
@@ -23723,10 +23743,213 @@ async function dfRenderPayoutsHub(content,opts){
   paintStats();paintTabs();paintBody();notifyBadge();
 }
 
+/* ===================== HANDOVER NOTES (shared and stand-in classes) ===================== */
+var DF_HO={open:false,user:null,tick:0};
+var DF_HO_STEP2=['Internal Medicine','Surgery','Pediatrics','Obstetrics and Gynecology','Psychiatry','Family Medicine','Emergency Medicine','Neurology','Biostatistics, Ethics and Preventive Medicine'];
+function dfHoOverlay(){
+  var o=div({cls:'df-ho',style:{position:'fixed',top:'0',left:'0',right:'0',bottom:'0',background:'rgba(0,0,0,0.94)',zIndex:'30200',display:'flex',justifyContent:'center',alignItems:'flex-start',padding:'16px',overflowY:'auto'}},[]);
+  var card=div({cls:'card',style:{maxWidth:'560px',width:'100%',margin:'auto',padding:'22px',borderColor:'var(--gold)',boxSizing:'border-box'}},[]);
+  o.append(card);document.body.append(o);
+  return{el:o,card:card,close:function(){o.remove();}};
+}
+function dfHoHead(eyebrow,title,sub){
+  return div({},[h('div',{cls:'mono',style:{fontSize:'10px',color:'var(--gold)',letterSpacing:'2px',textTransform:'uppercase',marginBottom:'8px'}},[eyebrow]),
+    h('div',{style:{fontFamily:"'Plus Jakarta Sans',sans-serif",fontSize:'20px',fontWeight:'700',color:'var(--text)'}},[title]),
+    sub?h('div',{style:{fontSize:'12px',color:'var(--muted)',lineHeight:'1.6',marginTop:'4px'}},[sub]):null]);
+}
+function dfHoChip(text,on,click){
+  return h('button',{type:'button',cls:'btn btn-outline',onclick:click,style:{padding:'8px 12px',fontSize:'12px',textTransform:'none',letterSpacing:'0',textAlign:'left',whiteSpace:'normal',background:on?'var(--gold)':'transparent',color:on?'#0F0E0A':'var(--text)'}},[text]);
+}
+function dfHoLabel(t){return h('div',{style:{fontSize:'13px',fontWeight:'700',color:'var(--text)',margin:'16px 0 8px'}},[t]);}
+function dfHoRow(){return div({style:{display:'flex',flexWrap:'wrap',gap:'6px'}},[]);}
+
+// The ordered list of things to teach: the student's approved study plan, else the curriculum (Step 1) or subjects (Step 2).
+function dfHoUnits(ctx){
+  var out=[];
+  if(ctx.step===2)return DF_HO_STEP2.map(function(n){return{name:n,items:[],group:'Step 2 subjects'};});
+  if(ctx.plan&&ctx.plan.weeks){
+    ctx.plan.weeks.forEach(function(w){(w||[]).forEach(function(g){(g.rows||[]).forEach(function(r){
+      if(!r.dark)out.push({name:r.name,items:r.items||[],group:'Study plan',date:g.date});});});});
+    if(out.length)return out;
+  }
+  Object.keys(DF_CURRICULUM).forEach(function(b){Object.keys(DF_CURRICULUM[b]).forEach(function(sub){DF_CURRICULUM[b][sub].forEach(function(t){
+    out.push({name:t[0],items:dfPlanItems(t[1]),group:'Block '+b+' \u00b7 '+sub});});});});
+  return out;
+}
+
+// The form. Resolves true when the note has been saved, false if the tutor backs out.
+function dfHandoverForm(slotId,classDate,ctx,canCancel){
+  return new Promise(function(done){
+    DF_HO.open=true;
+    var ov=dfHoOverlay(),card=ov.card;
+    var units=dfHoUnits(ctx),last=ctx.last,la=(last&&last.answers)||{};
+    var picked={},weak={},ans={},showAll=false,nextPick={},nextTouched=false,nextAll=false;
+    function finish(ok){DF_HO.open=false;ov.close();done(ok);}
+    (la.next_topics||[]).forEach(function(n){if(units.some(function(u){return u.name===n;}))picked[n]=true;});
+    if(!Object.keys(picked).length){
+      var dated=units.filter(function(u){return u.date&&u.date>=classDate;});
+      if(dated.length)dated.forEach(function(u){if(u.date===dated[0].date)picked[u.name]=true;});
+    }
+    var expected=Object.keys(picked);
+    function chosen(){return units.filter(function(u){return picked[u.name];});}
+    function suggestNext(){
+      var c=chosen();if(!c.length)return[];
+      if(ans.amount&&ans.amount!=='All')return c.map(function(u){return u.name;});
+      var at=0;units.forEach(function(u,i){if(picked[u.name])at=i;});
+      return units.slice(at+1,at+1+(units[at]&&units[at].date?c.length:1)).map(function(u){return u.name;});
+    }
+    var topicBox=div({},[]),weakBox=div({},[]),nextBox=div({},[]);
+    var err=div({style:{fontSize:'12px',color:'#ff6b6b',marginTop:'10px'}},[]);
+    function paintTopics(){
+      topicBox.replaceChildren();
+      var all=showAll||!expected.length,group=null,row=null;
+      var list=all?units:units.filter(function(u){return expected.indexOf(u.name)>-1||picked[u.name];});
+      var holder=div({style:all?{maxHeight:'240px',overflowY:'auto',border:'1px solid var(--border)',borderRadius:'6px',padding:'8px'}:{}},[]);
+      list.forEach(function(u){
+        if(all&&u.group!==group){group=u.group;holder.append(h('div',{style:{fontSize:'11px',color:'var(--muted)',margin:'8px 0 4px'}},[group]));row=null;}
+        if(!row){row=dfHoRow();holder.append(row);}
+        row.append(dfHoChip(u.name,!!picked[u.name],function(){if(picked[u.name])delete picked[u.name];else picked[u.name]=true;var top=holder.scrollTop;paintTopics();if(topicBox.lastChild&&topicBox.firstChild)topicBox.firstChild.scrollTop=top;paintWeak();paintNext();}));
+      });
+      topicBox.append(holder);
+      if(!all)topicBox.append(h('button',{type:'button',onclick:function(){showAll=true;paintTopics();},style:{background:'none',border:'0',color:'var(--gold)',fontSize:'12px',cursor:'pointer',padding:'8px 0 0',textDecoration:'underline'}},['I reviewed something else']));
+    }
+    function paintWeak(){
+      weakBox.replaceChildren();
+      var items=[];chosen().forEach(function(u){u.items.forEach(function(i){if(items.indexOf(i)<0)items.push(i);});});
+      Object.keys(weak).forEach(function(k){if(items.indexOf(k)<0)delete weak[k];});
+      if(!items.length)return;
+      var row=dfHoRow();
+      items.forEach(function(i){row.append(dfHoChip(i,!!weak[i],function(){if(weak[i])delete weak[i];else weak[i]=true;paintWeak();}));});
+      weakBox.append(dfHoLabel('Weak areas (tap any, or none)'),row);
+    }
+    function paintNext(){
+      if(!nextTouched){nextPick={};suggestNext().forEach(function(n){nextPick[n]=true;});}
+      var old=nextBox.querySelector('.df-ho-list'),top=old?old.scrollTop:0;
+      var at=0;units.forEach(function(u,i){if(picked[u.name])at=i;});
+      var list=nextAll?units:units.filter(function(u,i){return nextPick[u.name]||(chosen().length&&i>=at&&i<=at+2);});
+      var holder=div({cls:'df-ho-list',style:nextAll?{maxHeight:'240px',overflowY:'auto',border:'1px solid var(--border)',borderRadius:'6px',padding:'8px'}:{}},[]);
+      var row=dfHoRow();holder.append(row);
+      list.forEach(function(u){row.append(dfHoChip(u.name,!!nextPick[u.name],function(){nextTouched=true;if(nextPick[u.name])delete nextPick[u.name];else nextPick[u.name]=true;paintNext();}));});
+      nextBox.replaceChildren(dfHoLabel('What is the next topic?'),holder);
+      holder.scrollTop=top;
+      if(!nextAll)nextBox.append(h('button',{type:'button',onclick:function(){nextAll=true;paintNext();},style:{background:'none',border:'0',color:'var(--gold)',fontSize:'12px',cursor:'pointer',padding:'8px 0 0',textDecoration:'underline'}},['Choose another topic']));
+    }
+    function question(key,label,opts){
+      var row=dfHoRow();
+      function paint(){row.replaceChildren();opts.forEach(function(o){row.append(dfHoChip(o,ans[key]===o,function(){ans[key]=o;paint();paintNext();}));});}
+      paint();return div({},[dfHoLabel(label),row]);
+    }
+    var note=h('textarea',{cls:'input',rows:3,maxLength:2000,placeholder:'Anything else (optional)',style:{width:'100%',boxSizing:'border-box',color:'var(--text)',resize:'vertical'}});
+    var save=btn('Send handover note','btn-teal',async function(){
+      err.textContent='';
+      var c=chosen();
+      if(!c.length){err.textContent='Tap what you reviewed.';return;}
+      if(!ans.amount||!ans.performance||!ans.preread){err.textContent='Answer every question.';return;}
+      var next=units.filter(function(u){return nextPick[u.name];}).map(function(u){return u.name;});
+      if(!next.length){err.textContent='Tap the next topic.';return;}
+      save.disabled=true;
+      var r=await sb.rpc('handover_file',{p_slot:slotId,p_date:classDate,p:{topics:c.map(function(u){return u.name;}),amount:ans.amount,performance:ans.performance,preread:ans.preread,weak:Object.keys(weak),next_topics:next,note:note.value}});
+      if(r.error){err.textContent=r.error.message;save.disabled=false;return;}
+      dfToast('Handover note saved for '+ctx.next_tutor+'.');finish(true);
+    },{style:{width:'100%',marginTop:'14px'}});
+    var lastBox=null;
+    if(last){
+      lastBox=div({style:{border:'1px solid var(--border)',borderRadius:'6px',padding:'10px 12px',marginTop:'12px',fontSize:'12px',lineHeight:'1.7',color:'var(--muted)'}},[
+        h('div',{style:{color:'var(--text)',fontWeight:'700'}},['Last covered: '+((la.topics||[]).join(', ')||'-')]),
+        h('div',{},[dfTrDate(last.class_date)+' \u00b7 '+last.by])]);
+    }
+    card.append(dfHoHead(ctx.stand_in?'Stand-in handover':'Shared student handover',ctx.student,'Class on '+dfTrDate(classDate)+'. This note goes to '+ctx.next_tutor+'. The class is marked done once you send it.'),
+      lastBox||h('div',{}),dfHoLabel('What did you review?'),topicBox,
+      question('amount','How much of it?',['All','Most','Half','A little']),
+      question('performance','How did the student do on the questions?',['Excellent','Good','Fair','Struggling']),
+      question('preread','Did they read before class?',['Yes','Partly','No']),
+      weakBox,
+      nextBox,dfHoLabel('Note'),note,err,save);
+    if(canCancel)card.append(btn('Cancel','btn-outline',function(){finish(false);},{style:{width:'100%',marginTop:'8px'}}));
+    paintTopics();paintWeak();paintNext();
+  });
+}
+
+// Called before a class is marked done. True means carry on.
+async function dfHandoverGate(slot){
+  var r=await sb.rpc('handover_context',{p_slot:slot.id,p_date:slot.next_class_date});
+  if(r.error||!r.data||!r.data.needed)return true; // if this check fails, the database still records that a note is owed
+  if(DF_HO.open)return false;
+  return dfHandoverForm(slot.id,slot.next_class_date,r.data,true);
+}
+
+function dfHandoverReader(n,done){
+  var ov=dfHoOverlay(),a=n.answers||{};
+  DF_HO.open=true;
+  function line(k,v){return div({style:{padding:'9px 0',borderTop:'1px solid var(--border)'}},[h('div',{style:{fontSize:'11px',color:'var(--muted)'}},[k]),h('div',{style:{fontSize:'14px',color:'var(--text)',marginTop:'2px',whiteSpace:'pre-wrap',lineHeight:'1.5'}},[v||'-'])]);}
+  var go=btn('I\u2019ve read it','btn-teal',async function(){
+    go.disabled=true;
+    var r=await sb.rpc('handover_read',{p_id:n.id});
+    if(r.error){go.disabled=false;dfToast(r.error.message);return;}
+    DF_HO.open=false;ov.close();done();
+  },{style:{width:'100%',marginTop:'12px'}});
+  ov.card.append(dfHoHead('Handover note for you',n.student,'From '+n.by+' \u00b7 class on '+dfTrDate(n.class_date)),div({style:{marginTop:'12px'}},[
+    line('Reviewed',(a.topics||[]).join(', ')),line('How much',a.amount),line('Performance on questions',a.performance),line('Read before class',a.preread),
+    line('Weak areas',(a.weak||[]).join(', ')||'None picked'),line('Next topic',(a.next_topics||[]).join(', ')),n.note?line('Note',n.note):null]),
+    h('div',{style:{fontSize:'12px',color:'var(--gold)',marginTop:'10px'}},['Please create the test for the next topic.']),go);
+}
+
+// At sign-in (and every couple of minutes): notes to read first, then notes you still owe.
+async function dfHandoverCheck(){
+  if(!S.user||DF_HO.open)return;
+  var r=await sb.rpc('handover_pending');
+  var d=r&&!r.error&&r.data;
+  if(!d||DF_HO.open)return;
+  if(d.unread.length){dfHandoverReader(d.unread[0],dfHandoverCheck);return;}
+  for(var i=0;i<d.owed.length;i++){
+    var o=d.owed[i];
+    var c=await sb.rpc('handover_context',{p_slot:o.slot_id,p_date:o.class_date});
+    if(!c.error&&c.data&&c.data.needed&&!DF_HO.open){await dfHandoverForm(o.slot_id,o.class_date,c.data,false);dfHandoverCheck();return;}
+  }
+}
+function dfInitHandover(){
+  setInterval(function(){
+    if(!S.user){DF_HO.user=null;return;}
+    if(DF_HO.user!==S.user.id){
+      var uid=S.user.id;DF_HO.user=uid;DF_HO.tick=0;DF_HO.staff=false;
+      sb.from('admin_roles').select('role').eq('user_id',uid).maybeSingle().then(function(r){if(r.data&&DF_HO.user===uid){DF_HO.staff=true;dfHandoverCheck();}});
+      return;
+    }
+    if(DF_HO.staff&&dfPollDue(DF_HO,60))dfHandoverCheck();
+  },2000);
+}
+
+/* ===================== MOVE A STUDENT'S CLASS DAYS TO ANOTHER TUTOR ===================== */
+function dfMoveDaysModal(student,slots,tutors,names,reload){
+  var ticked={},err=div({style:{fontSize:'12px',color:'#ff6b6b',marginTop:'8px'}},[]),m;
+  var sel=h('select',{cls:'input',style:{width:'100%',color:'var(--text)'}},[h('option',{value:''},['Choose the new tutor'])].concat((tutors||[]).map(function(t){return h('option',{value:t.user_id},[t.name]);})));
+  var rows=slots.map(function(s){
+    var box=h('input',{type:'checkbox'});box.onchange=function(){ticked[s.id]=box.checked;};
+    return h('label',{style:{display:'flex',gap:'10px',alignItems:'center',padding:'10px 0',borderTop:'1px solid var(--border)',fontSize:'13px',cursor:'pointer'}},[box,h('span',{},[DF_TR_DAYS[s.day_of_week]+' \u00b7 '+dfTimeAst(s.class_time)+' \u00b7 now with '+(names[s.tutor_id]||'?')])]);
+  });
+  var go=btn('Approve ticked days','btn-teal',async function(){
+    err.textContent='';
+    var pick=slots.filter(function(s){return ticked[s.id];});
+    if(!sel.value){err.textContent='Choose the new tutor.';return;}
+    if(!pick.length){err.textContent='Tick at least one day.';return;}
+    if(pick.some(function(s){return s.tutor_id===sel.value;})){err.textContent='A ticked day already belongs to that tutor.';return;}
+    go.disabled=true;
+    var busy=await sb.from('tutoring_class_slots').select('day_of_week,class_time').eq('tutor_id',sel.value).eq('active',true).neq('student_id',student.user_id);
+    var mins=function(t){var p=String(t).split(':');return (+p[0])*60+(+p[1]);};
+    var clash=pick.filter(function(s){return (busy.data||[]).some(function(b){return b.day_of_week===s.day_of_week&&Math.abs(mins(b.class_time)-mins(s.class_time))<120;});});
+    if(clash.length&&!confirm('That tutor already has a class around the same time on '+clash.map(function(s){return DF_TR_DAYS[s.day_of_week];}).join(', ')+'. Move anyway?')){go.disabled=false;return;}
+    var u=await sb.from('tutoring_class_slots').update({tutor_id:sel.value,cover_tutor_id:null,cover_for_date:null}).in('id',pick.map(function(s){return s.id;}));
+    if(u.error){err.textContent=u.error.message;go.disabled=false;return;}
+    m.remove();dfToast('Moved '+pick.length+(pick.length===1?' day.':' days.'));reload();
+  },{style:{width:'100%',marginTop:'12px'}});
+  m=dfTrModal('Move to another tutor',[h('div',{style:{fontSize:'12px',color:'var(--muted)',marginBottom:'10px'}},['Tick only the days you approve. Unticked days stay with their current tutor.']),sel,h('div',{style:{marginTop:'10px'}},rows),err,go]);
+}
+
 dfInitMail();
 dfInitReviewLock();
 dfInitTutorLock();
 dfInitSupBanner();
 dfInitStandinLock();
+dfInitHandover();
 dfInitStudentLock();
 render();
